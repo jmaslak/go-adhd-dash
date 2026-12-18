@@ -22,6 +22,10 @@ Both `go vet` and `go test` must pass clean before a change is done.
 `-streamdeck` on: they drive the real Luxafor flag and Stream Deck on
 this machine.
 
+`./fake-trello.sh` does the same with `go run`, and also a fake Trello
+(`cmd/fake-trello`) for the task screens, with every data file in
+`fake-run/`. Log in as `demo`, password `dashdemo`.
+
 The data files default to the home directory (`~/adhd-dash.db`,
 `~/adhd-dash-users.json`, `~/adhd-dash-audit.log`, `~/adhd-dash-certs`,
 ...), and `fake.sh` does not override them. When running the server to
@@ -53,7 +57,8 @@ file and checklist JSON are also moved from their old dotted names
   `internal/session/commands.go` (name, aliases, PF key, help text) and
   handled in the command `switch` in `internal/session/session.go`.
 - The other `internal/` packages are the backends: `agenda` and `google`
-  (calendars), `tasks` (Trello), `busy`, `luxafor`, `streamdeck`, `db`
+  (calendars), `tasks` (Trello), `faketrello` (a stand-in for Trello's
+  API, run by `cmd/fake-trello`), `busy`, `luxafor`, `streamdeck`, `db`
   (SQLite), `checklist`, `recurring`, `timers`, `users`, `certs`
   (TLS/ACME), `web`, `web3270`, `backup`, `audit`, `bigtext`,
   `weather` (Open-Meteo forecasts), `tcpconn` (dropping connections

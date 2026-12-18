@@ -43,11 +43,14 @@ type TaskSource interface {
 // taskChangeTimeout bounds one change to a task, most of which is Trello.
 const taskChangeTimeout = time.Minute
 
-// Task screen layout: the heading, the column headings, then one task per
-// row down to the row above the message row. Each task has a
+// Task screen layout: the filter, the heading, the column headings, then
+// one task per row down to the row above the message row. Each task has a
 // one-character input field before it for its mark, then its tags and
 // title, only to look at (PF1's details screen renames it).
 const (
+	taskFilterRow   = 1
+	taskFilterField = "filter"
+	taskFilterLabel = "Filter:"
 	taskHeaderRow   = 2
 	taskColumnRow   = 3
 	taskFirstRow    = 4
@@ -65,6 +68,10 @@ type taskPageState struct {
 	view *listView
 
 	page int
+
+	// filter is the text typed in the filter field: when not blank, only
+	// the tasks with it in their tags or title are shown.
+	filter string
 
 	// marked holds the card IDs of the tasks marked, to move or archive.
 	// They are kept by card because numbers shift when tasks are archived.
@@ -131,25 +138,50 @@ func taskPrefix(t tasks.Task) string {
 	return "[" + strings.Join(t.Tags, "] [") + "]"
 }
 
+// taskMatches is whether t is shown for filter: always for a blank one,
+// else when its tags or title hold it, whatever its case.
+func taskMatches(t tasks.Task, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	return strings.Contains(strings.ToLower(taskPrefix(t)+" "+t.Title), strings.ToLower(filter))
+}
+
+// filterTasks is the tasks in all shown for filter, in order.
+func filterTasks(all []tasks.Task, filter string) []tasks.Task {
+	if filter == "" {
+		return all
+	}
+	var out []tasks.Task
+	for _, t := range all {
+		if taskMatches(t, filter) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // taskName is t's title quoted, cut to fit in a message.
 func taskName(t tasks.Task) string {
 	return strconv.Quote(cutRunes(t.Title, 40))
 }
 
-// buildTaskList renders one page of the tasks in snap, each with its mark
-// field and its title, and where the cursor goes: the first
-// mark field, or the task followed. page is clamped to the pages that
-// exist, and the page shown is returned with the page count.
+// buildTaskList renders one page of the tasks in snap that match tp's
+// filter, each with its mark field and its title, and where the cursor
+// goes: the first mark field, or the task followed, or with no task shown,
+// the filter. page is clamped to the pages that exist, and the page shown
+// is returned with the page count.
 func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskPageState) (screen go3270.Screen, shownPage, totalPages, cursorRow, cursorCol int) {
 	all := snap.Tasks
+	shown := filterTasks(all, tp.filter)
 	perPage := taskRows(rows)
-	totalPages = max((len(all)+perPage-1)/perPage, 1)
-	if i := slices.IndexFunc(all, func(t tasks.Task) bool { return t.CardID == tp.follow }); i >= 0 {
+	totalPages = max((len(shown)+perPage-1)/perPage, 1)
+	if i := slices.IndexFunc(shown, func(t tasks.Task) bool { return t.CardID == tp.follow }); i >= 0 {
 		tp.page = i / perPage
 	}
 	shownPage = min(max(tp.page, 0), totalPages-1)
 	start := shownPage * perPage
-	pageTasks := all[start:min(start+perPage, len(all))]
+	pageTasks := shown[start:min(start+perPage, len(shown))]
 
 	var header line
 	if tp.view == nil {
@@ -159,10 +191,23 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 		screen = titleFields(cols, "TRELLO LIST", now)
 		header = line{{Content: tp.view.dest.String(), Color: go3270.Turquoise, Intense: true}}
 	}
+	filterCol := len(taskFilterLabel) + 1
+	screen = append(screen,
+		go3270.Field{Row: taskFilterRow, Col: 0, Color: go3270.Turquoise, Content: taskFilterLabel},
+		go3270.Field{
+			Row: taskFilterRow, Col: filterCol, Write: true, Name: taskFilterField, Content: cutRunes(tp.filter, cols-filterCol-2),
+			Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore,
+		},
+		// Ends the filter field at the edge of the screen.
+		go3270.Field{Row: taskFilterRow, Col: cols - 1},
+	)
 	status, ok := tasksStatus(snap.Err, snap.Fetched.In(now.Location()), snap.Loading)
 	if ok {
 		// Recurring tasks not yet due are listed, to edit, but not open.
 		info := fmt.Sprintf("%d open", len(all)-countFunc(all, func(t tasks.Task) bool { return notYetDue(t, now) }))
+		if tp.filter != "" {
+			info += fmt.Sprintf(", %d match", len(shown))
+		}
 		if totalPages > 1 {
 			info += fmt.Sprintf(", page %d/%d", shownPage+1, totalPages)
 		}
@@ -195,7 +240,10 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 	}
 
 	tp.rowCards = map[int]string{}
-	cursorRow, cursorCol = rows-1, 0
+	cursorRow, cursorCol = taskFilterRow, filterCol+1
+	if ok && len(pageTasks) == 0 && tp.filter != "" && len(all) > 0 {
+		screen = append(screen, placeLineAt(taskFirstRow, taskTitleCol, cols, line{{Content: "No tasks match the filter.", Color: go3270.Blue}})...)
+	}
 	for i, t := range pageTasks {
 		row := taskFirstRow + i
 		tp.rowCards[row] = t.CardID
@@ -207,7 +255,7 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 			Row: row, Col: 0, Write: true, Name: taskMarkName(t), Content: mark,
 			Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore,
 		})
-		if cursorRow == rows-1 || t.CardID == tp.follow {
+		if i == 0 || t.CardID == tp.follow {
 			cursorRow, cursorCol = row, 1
 		}
 		// With tags, they come first, then the title in a field of its
@@ -390,11 +438,21 @@ const (
 )
 
 // handleList acts on a key pressed on the task list, returning where to go
-// next. The marks typed are kept whatever the key, except PF3.
+// next. The marks typed are kept whatever the key, except PF3, as is the
+// filter typed. A changed filter goes back to its first page, in place of
+// PF7 or PF8, whose pages were those of the filter before. Marks on tasks
+// the filter hides are kept, and act with the rest.
 func (tp *taskPageState) handleList(resp go3270.Response, all []tasks.Task, totalPages int, src TaskSource, logf func(string, ...any)) taskListAction {
 	tp.message, tp.isError = "", false
 	if resp.AID == go3270.AIDPF3 {
 		return taskListLeave
+	}
+	// The field is only sent when it was typed in.
+	if v, ok := resp.Values[taskFilterField]; ok && strings.TrimSpace(v) != tp.filter {
+		tp.filter, tp.page = strings.TrimSpace(v), 0
+		if resp.AID == go3270.AIDPF7 || resp.AID == go3270.AIDPF8 {
+			return taskListStay
+		}
 	}
 	if bad := tp.recordMarks(resp.Values, all); bad != "" {
 		tp.message, tp.isError = bad, true

@@ -56,6 +56,26 @@ a file left at its default name that is missing, where its old dotfile is
 there, is given the dotfile, renamed, and the server logs it. With both,
 the new one is used and the old one left alone.
 
+### Trying it out with fake tasks
+
+`./fake-trello.sh` runs the server (with `go run`) on port 3299 against a
+stand-in for Trello, with made-up boards and cards, a made-up agenda, and
+the busy light's hardware off, so that the task screens can be tried
+without a Trello account. Every data file goes in `fake-run/` (or
+`$FAKE_DIR`), which is kept between runs; nothing in the home directory is
+touched. Log in as `demo`, password `dashdemo`: that user is an admin,
+linked to three of the fake lists, with the other three to see with `PF9`.
+Moving, completing, renaming, reordering and adding cards all work, and
+last until the script stops; the cards start afresh at each run. `PORT`
+and `TRELLO_ADDR` change the TN3270 port and the fake's address
+(`127.0.0.1:3298`), and flags given to the script are passed on to the
+server.
+
+The stand-in is `cmd/fake-trello`, which first readies the users file
+given with `-users-file` (making it if need be, and setting the Trello API
+key, the user and their link afresh each time), then serves the fake API
+until stopped. The server reads it in place of Trello with `-trello-url`.
+
 ### Installing on Ubuntu
 
 `install-ubuntu.sh` installs the server as a systemd service. Run again,
@@ -146,6 +166,7 @@ sudo systemctl start adhd-dash
 | `-control-port` | `0` (none) | UDP port, on `-host`, for go-busy-indicator's `busy` command to set the busy light; unauthenticated, so firewall it |
 | `-externalrgb` | (none) | command run with red, green and blue arguments (0–255) at each change of the busy light's color |
 | `-agenda-file` | (none) | show every user the agenda in a JSON file instead of their Google calendars |
+| `-trello-url` | Trello's | the Trello API's address, for a stand-in such as `cmd/fake-trello` (see [Trying it out with fake tasks](#trying-it-out-with-fake-tasks)) |
 | `-agenda-refresh` | `5m` | how often a user's calendars are read |
 | `-http-port` | `3280` | TCP port the web pages (home page, privacy policy, terms of service) are served on over plain HTTP, on `-host`; `0` for none (see [Web site](#web-site)) |
 | `-tls-domain-file` | `~/adhd-dash-tls-domain.txt` | plain text file the TLS domain, set on admin menu option `9`, is kept in; none, or no file, for no TLS (see [TLS](#tls)) |
@@ -516,6 +537,16 @@ them; a confirmation lists them, and `PF4` does it. Marks are kept while
 paging. Typing `X` moves the cursor on to the next task's mark. Titles are
 only to look at here; `PF1` renames a task.
 
+The `Filter:` field at the top narrows the list: type some text there and
+press `Enter` (or a PF key), and only the tasks with that text in their tags
+or title are shown, whatever its case, with the heading saying how many
+match. Paging goes over the matching tasks alone, and a changed filter goes
+back to the first page. Clear the field to show every task again. The
+filter stays while you move, complete, rename or add tasks, and on a list
+shown with `PF9`, which has a filter of its own. Marks on tasks the filter
+hides are kept and still count: `PF5` and `PF6` act on every task marked,
+and the confirmation lists them all.
+
 - `PF1`: the task's details, to rename it: its notes, checklists and more
   (below); on a recurring task, its screen, to edit it
 - `PF2`: add a recurring task (see [Recurring tasks](#recurring-tasks))
@@ -527,7 +558,7 @@ only to look at here; `PF1` renames a task.
   the task list, on a task screen of their own
 - `PF10` / `PF11`: move the task marked (or, with none marked, the one the
   cursor is on) up / down one place in its Trello list
-- `Enter`: keep the marks typed
+- `Enter`: keep the marks typed, and apply the filter typed
 - `PF4` (on a confirmation): complete
 - `PF3`: back (from a confirmation, to the list with the marks kept)
 
@@ -1424,6 +1455,8 @@ whoever reads it. User names may not hold control characters at all.
 - `internal/web`: the web pages: home, privacy policy and terms.
 - `internal/tasks`: the tasks from Trello, cached, and the task program's
   configuration.
+- `internal/faketrello` and `cmd/fake-trello`: a stand-in for the Trello
+  API, with made-up cards, for trying the task screens out.
 - `internal/checklist`: the checklist file.
 - `internal/tcpconn`: the keepalives and retransmission limit that drop a
   connection whose client has gone away without closing it.

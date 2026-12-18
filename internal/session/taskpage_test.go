@@ -144,8 +144,11 @@ func TestTaskListScreen(t *testing.T) {
 			fields[f.Name] = f
 		}
 	}
-	if len(fields) != 18 {
-		t.Errorf("%d input fields, want 18 marks", len(fields))
+	if len(fields) != 19 {
+		t.Errorf("%d input fields, want 18 marks and the filter", len(fields))
+	}
+	if f := fields[taskFilterField]; f.Row != taskFilterRow || rows[taskFilterRow] != " Filter:" {
+		t.Errorf("filter field is %+v on row %q", f, rows[taskFilterRow])
 	}
 	if f := fields["mark:101"]; f.Content != "X" || f.Row != taskFirstRow || f.Col != 0 {
 		t.Errorf("task 1's mark field is %+v", f)
@@ -277,7 +280,7 @@ func TestTaskTitlesNotEditable(t *testing.T) {
 	all := someTasks(3)
 	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, &taskPageState{})
 	for _, f := range s {
-		if f.Write && !strings.HasPrefix(f.Name, taskMarkField) {
+		if f.Write && !strings.HasPrefix(f.Name, taskMarkField) && f.Name != taskFilterField {
 			t.Errorf("an input field not a mark: %+v", f)
 		}
 	}
@@ -409,5 +412,73 @@ func TestTaskListTags(t *testing.T) {
 		case f.Col == taskTitleCol+1+len("[work]") && (f.Write || !f.Autoskip || f.Content != "write report"):
 			t.Errorf("title field is %+v; want it after the tags, skipped over", f)
 		}
+	}
+}
+
+// TestTaskListFilter checks that a filter shows only the tasks with it in
+// their tags or title, whatever its case, and pages over those alone.
+func TestTaskListFilter(t *testing.T) {
+	all := someTasks(25)
+	all[3].Tags = []string{"Work"}
+	tp := &taskPageState{filter: "work"}
+	s, _, total, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	rows := screenText(t, s, 24, 80)
+	if total != 1 || rows[taskFirstRow] != "   [Work] task 4" || rows[taskFirstRow+1] != "" {
+		t.Errorf("%d pages, rows %q, %q; want task 4 alone", total, rows[taskFirstRow], rows[taskFirstRow+1])
+	}
+	if !strings.HasPrefix(rows[taskHeaderRow], " TASKS 25 open, 1 match") {
+		t.Errorf("header is %q", rows[taskHeaderRow])
+	}
+	if !strings.HasPrefix(rows[taskFilterRow], " Filter: work") {
+		t.Errorf("filter row is %q", rows[taskFilterRow])
+	}
+
+	// "TASK 2" is in tasks 2 and 20 to 25.
+	tp = &taskPageState{filter: "TASK 2"}
+	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	rows = screenText(t, s, 24, 80)
+	if rows[taskFirstRow] != "   task 2" || rows[taskFirstRow+1] != "   task 20" || rows[taskFirstRow+7] != "" {
+		t.Errorf("rows are %q, %q, %q", rows[taskFirstRow], rows[taskFirstRow+1], rows[taskFirstRow+7])
+	}
+
+	// Nothing matching says so, and the cursor goes to the filter.
+	tp = &taskPageState{filter: "nothing"}
+	s, _, _, crow, ccol := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	rows = screenText(t, s, 24, 80)
+	if !strings.Contains(rows[taskFirstRow], "No tasks match the filter.") {
+		t.Errorf("with no match, first row is %q", rows[taskFirstRow])
+	}
+	if crow != taskFilterRow || ccol != len(taskFilterLabel)+2 {
+		t.Errorf("cursor at %d,%d; want in the filter", crow, ccol)
+	}
+}
+
+// TestTaskListFilterKeys checks that a filter typed is kept, set back to
+// the first page, and kept until changed, and that marks on tasks it hides
+// still count.
+func TestTaskListFilterKeys(t *testing.T) {
+	all := someTasks(25)
+	tp := &taskPageState{page: 1, marked: map[string]bool{"101": true}}
+	tp.handleList(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{taskFilterField: " task 2 "}}, all, 2, nil, noLog)
+	if tp.filter != "task 2" || tp.page != 0 {
+		t.Errorf("filter %q, page %d; want \"task 2\" on page 0", tp.filter, tp.page)
+	}
+	// Not typed in, the field is not sent, and the filter stays.
+	tp.handleList(go3270.Response{AID: go3270.AIDEnter}, all, 1, nil, noLog)
+	if tp.filter != "task 2" {
+		t.Errorf("filter became %q with the field not sent", tp.filter)
+	}
+	// A changed filter with PF8 goes to its first page, not the next.
+	tp.handleList(go3270.Response{AID: go3270.AIDPF8, Values: map[string]string{taskFilterField: "task"}}, all, 2, nil, noLog)
+	if tp.filter != "task" || tp.page != 0 {
+		t.Errorf("filter %q, page %d after PF8; want \"task\" on page 0", tp.filter, tp.page)
+	}
+	// Cleared, it shows every task again.
+	tp.handleList(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{taskFilterField: ""}}, all, 1, nil, noLog)
+	if tp.filter != "" {
+		t.Errorf("filter %q after clearing", tp.filter)
+	}
+	if got := tp.markedTasks(all); len(got) != 1 || got[0].CardID != "101" {
+		t.Errorf("marked tasks are %v; want task 1 kept", got)
 	}
 }

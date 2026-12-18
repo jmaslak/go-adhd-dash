@@ -59,6 +59,7 @@ func main() {
 	maxConnsPerIP := flag.Int("max-connections-per-ip", 16, "most connections open at once from one address, an IPv6 one by its /64 (0: no limit)")
 	loginTimeout := flag.Duration("login-timeout", 60*time.Second, "how long the login screen waits for a login")
 	auditFile := flag.String("audit-log", defaultAuditPath(), "file logins, logouts and disconnections are logged to (empty: none)")
+	trelloURL := flag.String("trello-url", "", "the Trello API's address, for a stand-in such as fake-trello (empty: Trello's own)")
 	agendaRefresh := flag.Duration("agenda-refresh", 5*time.Minute, "how often a calendar is read")
 	httpPort := flag.Int("http-port", 3280, "TCP port the web pages (home, privacy policy, terms) are served on over HTTP, on -host (0: none)")
 	backupDir := flag.String("backup-dir", backup.DefaultDir(), "directory -backup writes to, and -restore looks in for a file named without a directory")
@@ -217,10 +218,11 @@ func main() {
 	cfg := session.Config{
 		Shutdown: shutdown,
 		Refresh:  *refresh, AgendaRefresh: *agendaRefresh,
-		TaskPool:   tasks.NewPool(),
-		Checklists: checklistStore,
-		Timers:     timerStore,
-		Recurring:  recurringStore,
+		TaskPool:      tasks.NewPool(),
+		TrelloBaseURL: *trelloURL,
+		Checklists:    checklistStore,
+		Timers:        timerStore,
+		Recurring:     recurringStore,
 		Backup: func() (string, error) {
 			return backup.Create(*backupDir, files, time.Now())
 		},
@@ -286,7 +288,7 @@ func main() {
 
 	// The web pages, over HTTP for a web server in front, which gives
 	// their public HTTPS address, set on the admin menu.
-	webHandler := &web.Server{Users: userStore, Audit: auditLog}
+	webHandler := &web.Server{Users: userStore, Audit: auditLog, TrelloBaseURL: *trelloURL}
 	if *httpPort != 0 {
 		httpAddr := net.JoinHostPort(*host, fmt.Sprint(*httpPort))
 		serveHTTP(httpAddr, webHandler, shutdown)
