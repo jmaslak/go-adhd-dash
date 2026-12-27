@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,7 @@ func (f *fakeTrello) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && p == "/1/cards" && q.Get("pos") == "bottom":
 		f.mu.Lock()
 		card := trelloItem{ID: fmt.Sprint("c", f.nextID), Name: q.Get("name"), IDList: q.Get("idList"), Pos: 1000}
+		card.Due, _ = time.Parse(time.RFC3339, q.Get("due"))
 		f.nextID++
 		f.cards = append(f.cards, card)
 		f.mu.Unlock()
@@ -169,6 +171,18 @@ func (f *fakeTrello) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			reply(f.cards[i])
 			return
+		}
+		http.Error(w, "The requested resource was not found.", http.StatusNotFound)
+	case r.Method == http.MethodPut && strings.HasPrefix(p, "/1/cards/") && q.Has("due"):
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for i, c := range f.cards {
+			if c.ID == strings.TrimPrefix(p, "/1/cards/") {
+				f.cards[i].Due, _ = time.Parse(time.RFC3339, q.Get("due")) // zero for none
+				f.cards[i].DueComplete = c.DueComplete && q.Get("dueComplete") != "false"
+				reply(f.cards[i])
+				return
+			}
 		}
 		http.Error(w, "The requested resource was not found.", http.StatusNotFound)
 	case r.Method == http.MethodPut && strings.HasPrefix(p, "/1/cards/") && q.Get("closed") == "true" && q.Get("dueComplete") == "true":
@@ -322,7 +336,7 @@ func TestCacheArchiveAndAdd(t *testing.T) {
 	if err := c.Archive(ctx, s.Tasks[2]); err != nil {
 		t.Fatal(err)
 	}
-	n, err := c.Add(ctx, "new", testLists[1])
+	n, err := c.Add(ctx, "new", time.Time{}, testLists[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +359,7 @@ func TestCacheArchiveAndAdd(t *testing.T) {
 	if err := c.Archive(ctx, c.Snapshot().Tasks[0]); err == nil {
 		t.Error("archive with Trello failing succeeded")
 	}
-	if _, err := c.Add(ctx, "x", testLists[0]); err == nil {
+	if _, err := c.Add(ctx, "x", time.Time{}, testLists[0]); err == nil {
 		t.Error("add with Trello failing succeeded")
 	}
 	if got := titles(c.Snapshot()); got != "1:home[home] 2:later[later] 3:new[later] 4:second[work]" {
@@ -476,7 +490,7 @@ func TestCacheRenameAndReposition(t *testing.T) {
 
 	// Added to a list not read as tasks, the cache is left alone.
 	someday := Destination{BoardID: "b3", Board: "Projects", ListID: "l4", List: "Someday"}
-	if n, err := c.Add(ctx, "idea", someday); err != nil || n != 0 {
+	if n, err := c.Add(ctx, "idea", time.Time{}, someday); err != nil || n != 0 {
 		t.Errorf("added to Someday: %d, %v; want 0", n, err)
 	}
 	if got := titles(c.Snapshot()); got != "1:home[home] 2:later[later] 3:the first[work] 4:second[work]" {
@@ -650,5 +664,51 @@ func TestPool(t *testing.T) {
 	p.Get("b", config)
 	if p.Get("a", config) == a {
 		t.Errorf("idle cache kept")
+	}
+}
+
+// TestCacheDue checks that due dates are read, set and taken off, in the
+// cache at once and at Trello, and that one complete is not shown.
+func TestCacheDue(t *testing.T) {
+	f := newFakeTrello()
+	clock := time.Date(2026, 9, 29, 10, 0, 0, 0, time.UTC)
+	due := clock.Add(48 * time.Hour)
+	f.cards[0].Due, f.cards[0].DueComplete = due, true
+	c := newTestCache(t, f, &clock)
+	c.Snapshot()
+	c.fetches.Wait()
+	ctx := context.Background()
+	check := func(id string, want time.Time) {
+		t.Helper()
+		for range 2 { // in the cache at once, then as fetched
+			s := c.Snapshot()
+			i := slices.IndexFunc(s.Tasks, func(t Task) bool { return t.CardID == id })
+			if i < 0 || !s.Tasks[i].Due.Equal(want) {
+				t.Errorf("%s in %+v; want it due %v", id, s.Tasks, want)
+			}
+			c.fetches.Wait()
+			clock = clock.Add(time.Hour)
+			c.Snapshot()
+			c.fetches.Wait()
+		}
+	}
+	id := f.cards[0].ID
+	check(id, time.Time{})
+	if err := c.SetDue(ctx, Task{CardID: id}, due.In(time.FixedZone("MST", -7*3600))); err != nil {
+		t.Fatal(err)
+	}
+	check(id, due)
+	if err := c.SetDue(ctx, Task{CardID: id}, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	check(id, time.Time{})
+
+	if _, err := c.Add(ctx, "new", due, testLists[1]); err != nil {
+		t.Fatal(err)
+	}
+	check("c5", due)
+	f.setFail(true)
+	if err := c.SetDue(ctx, Task{CardID: id}, due); err == nil {
+		t.Error("setting a due date with Trello failing succeeded")
 	}
 }

@@ -19,7 +19,7 @@ func TestSettingsScreen(t *testing.T) {
 	rows := screenText(t, s, 24, 80)
 	text := strings.Join(rows, "\n")
 	for _, want := range []string{
-		"SETTINGS", "YOUR SETTINGS (joelle)",
+		"SETTINGS", "YOUR SETTINGS (joelle)", "7 Tasklists: add, rename, tag, choose which to show",
 		"1 Password: change it",
 		"2 Google calendar: connect, choose calendars (connected, 2 calendars shown)",
 		"3 Trello: link, choose your task lists (not linked)", "Type an option's number", "PF3=Back Enter=Select",
@@ -52,6 +52,7 @@ func TestSettingsScreen(t *testing.T) {
 		{go3270.AIDEnter, "2", "google", false, false},
 		{go3270.AIDEnter, "3", "trello", false, false},
 		{go3270.AIDEnter, "", "", false, false},
+		{go3270.AIDEnter, "7", "tasklists", false, false},
 		{go3270.AIDEnter, "9", "", false, true},
 		{go3270.AIDPF4, "1", "", false, false},
 	} {

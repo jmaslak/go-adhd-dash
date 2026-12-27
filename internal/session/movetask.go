@@ -45,7 +45,21 @@ type moveTaskState struct {
 
 // startMove begins moving ts, reading where they can go from mover.
 func startMove(mover TaskMover, ts []tasks.Task) moveTaskState {
-	return moveTaskState{moving: ts, listPicker: loadListPicker(mover)}
+	// Read only the lists that can accept these tasks. Tasklist moves work offline.
+	var src ListSource = mover
+	if v, ok := src.(*listView); ok {
+		src = v.backend
+	}
+	if u, ok := src.(userTasks); ok && len(ts) > 0 {
+		if inTasklist(ts[0]) {
+			u.trello = nil
+		} else {
+			u.tasklists = nil
+		}
+		src = u
+	}
+	p := loadListPicker(src)
+	return moveTaskState{moving: ts, listPicker: p}
 }
 
 // buildMoveTask renders the move-task screen, the lists or the

@@ -14,6 +14,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 )
 
 // Destination is a Trello list tasks are read from and added to, with the
@@ -48,6 +50,9 @@ type Config struct {
 
 // Task is one open task: a card on one of the configured Trello lists.
 type Task struct {
+	// Entry is the tasklist entry the task is; nil for a card.
+	Entry *tasklist.Entry
+
 	// Number is the task's place in the list of tasks, from 1. It changes
 	// as tasks are added and archived; CardID does not.
 	Number int
@@ -56,6 +61,10 @@ type Task struct {
 
 	CardID string
 	Dest   Destination
+
+	// Due is when the task is due; zero for no due date, or for a card's
+	// marked complete.
+	Due time.Time
 
 	// Pos is the card's position on its list, as Trello orders them.
 	Pos float64
@@ -293,11 +302,11 @@ func (c *Cache) after(lists []Destination, order int) int {
 	return at
 }
 
-// Add adds a task titled title as a card at the bottom of d's list,
-// returning its number. If d is one of the lists tasks are read from, the
+// Add adds a task titled title, due at due (zero for no due date), as a
+// card at the bottom of d's list, returning its number. If d is one of the lists tasks are read from, the
 // task joins the cache at once, after the others on its list; if not, the
 // number is 0.
-func (c *Cache) Add(ctx context.Context, title string, d Destination) (int, error) {
+func (c *Cache) Add(ctx context.Context, title string, due time.Time, d Destination) (int, error) {
 	cfg, err := c.loadConfig()
 	if err != nil {
 		return 0, err
@@ -306,7 +315,7 @@ func (c *Cache) Add(ctx context.Context, title string, d Destination) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	cardID, err := client.createCard(ctx, d.ListID, title)
+	cardID, err := client.createCard(ctx, d.ListID, title, due)
 	if err != nil {
 		return 0, err
 	}
@@ -319,7 +328,7 @@ func (c *Cache) Add(ctx context.Context, title string, d Destination) (int, erro
 		return 0, nil
 	}
 	at := c.after(cfg.Lists, order)
-	c.snap.Tasks = slices.Insert(c.snap.Tasks, at, Task{Title: title, Tags: cfg.Lists[order].tags(), CardID: cardID, Dest: cfg.Lists[order]})
+	c.snap.Tasks = slices.Insert(c.snap.Tasks, at, Task{Title: title, Tags: cfg.Lists[order].tags(), CardID: cardID, Dest: cfg.Lists[order], Due: due})
 	c.changed()
 	return at + 1, nil
 }
@@ -338,6 +347,27 @@ func (c *Cache) Rename(ctx context.Context, t Task, title string) error {
 	for i := range c.snap.Tasks {
 		if c.snap.Tasks[i].CardID == t.CardID {
 			c.snap.Tasks[i].Title = title
+		}
+	}
+	c.changed()
+	return nil
+}
+
+// SetDue makes t's card due at due, not yet complete, or with due zero,
+// takes its due date off. In the cache, t takes it at once.
+func (c *Cache) SetDue(ctx context.Context, t Task, due time.Time) error {
+	client, err := c.client()
+	if err != nil {
+		return err
+	}
+	if err := client.setCardDue(ctx, t.CardID, due); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := range c.snap.Tasks {
+		if c.snap.Tasks[i].CardID == t.CardID {
+			c.snap.Tasks[i].Due = due
 		}
 	}
 	c.changed()

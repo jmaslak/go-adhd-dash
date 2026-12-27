@@ -34,6 +34,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
 	"github.com/jmaslak/go-adhd-dash/internal/session"
 	"github.com/jmaslak/go-adhd-dash/internal/streamdeck"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/tcpconn"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
@@ -114,7 +115,7 @@ func main() {
 		}
 	}
 
-	files := backup.Files{Users: *usersFile, DB: *dbPath}
+	files := backup.Files{Users: *usersFile, DB: *dbPath, Tasklists: *usersFile + ".tasks"}
 	switch {
 	case *doBackup && *restoreFrom != "":
 		log.Fatal("-backup and -restore cannot be used together")
@@ -208,6 +209,13 @@ func main() {
 	} else if n > 0 {
 		log.Printf("removed %d recurring tasks of users no longer there", n)
 	}
+	// And the tasklists of a user no longer there.
+	tasklistStore := &tasklist.Store{Dir: files.Tasklists}
+	if n, err := tasklistStore.RemoveOwned(func(owner int) bool { return !userIDs[owner] }); err != nil {
+		log.Fatalf("tasklists: %v", err)
+	} else if n > 0 {
+		log.Printf("removed %d tasklist tasks of users no longer there", n)
+	}
 	if admin, ok := users.Admin(userList); ok {
 		if n, err := checklistStore.AssignUnowned(admin.ID); err != nil {
 			log.Fatalf("checklists: %v", err)
@@ -223,6 +231,7 @@ func main() {
 		Checklists:    checklistStore,
 		Timers:        timerStore,
 		Recurring:     recurringStore,
+		Tasklists:     tasklistStore,
 		Backup: func() (string, error) {
 			return backup.Create(*backupDir, files, time.Now())
 		},
@@ -438,6 +447,9 @@ func restore(path, dir string, files backup.Files) error {
 	}
 	if r.Users {
 		log.Printf("restored %s from %s, made %s", files.Users, path, r.Created.Local().Format(time.DateTime))
+	}
+	if r.Tasklists > 0 {
+		log.Printf("restored the tasklists of %d users in %s from %s, made %s", r.Tasklists, files.Tasklists, path, r.Created.Local().Format(time.DateTime))
 	}
 	if r.DB {
 		log.Printf("restored %s from %s, made %s", files.DB, path, r.Created.Local().Format(time.DateTime))

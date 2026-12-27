@@ -502,6 +502,8 @@ func screenName(mode int, cl *checklistState, calc *calcState) string {
 		return "Shut down"
 	case modeAddTask:
 		return "Add task"
+	case modeEntry:
+		return "Tasklist task"
 	case modeRecurring:
 		return "Recurring task"
 	case modeMoveTask:
@@ -520,6 +522,8 @@ func screenName(mode int, cl *checklistState, calc *calcState) string {
 		return "AirNow API key"
 	case modePurpleAir:
 		return "PurpleAir"
+	case modeTasklists:
+		return "Tasklists"
 	case modePreferences:
 		return "Preferences"
 	case modeTermTest:

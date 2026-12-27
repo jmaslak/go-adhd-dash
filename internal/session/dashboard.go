@@ -622,11 +622,17 @@ type taskEntry struct {
 // open tasks: the tasks, then the recurring tasks due, due soon or due
 // later today, each tagged [recurring] (those due later than soon, in
 // blue, not counted as open; those hidden until due, only once due), then the starred checklists, each as a task
-// tagged [checklist], or the reason either could not be read. The task
+// tagged [checklist], or the reason any of them could not be read. The task
 // screen lists the tasks and every recurring task, but no checklists.
 func taskEntries(v view) (entries []taskEntry, open int) {
 	for _, t := range v.Tasks {
-		entries = append(entries, taskEntry{line: taskLine(t)})
+		entries = append(entries, taskEntry{line: dueTaskLine(t, v.Now)})
+	}
+	if v.TasklistsErr != nil {
+		entries = append(entries, taskEntry{line: line{
+			{Content: tasklistDashTag, Color: go3270.Turquoise},
+			{Content: v.TasklistsErr.Error(), Color: go3270.Red},
+		}})
 	}
 	if v.RecurringErr != nil {
 		entries = append(entries, taskEntry{line: line{

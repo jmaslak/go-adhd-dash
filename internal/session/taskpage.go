@@ -35,6 +35,10 @@ type TaskSource interface {
 	// Rename changes one task's title.
 	Rename(ctx context.Context, t tasks.Task, title string) error
 
+	// SetDue makes one task due at due, or with due zero, takes its due
+	// date off.
+	SetDue(ctx context.Context, t tasks.Task, due time.Time) error
+
 	// Reposition moves one task within its list: to "top", "bottom", or a
 	// position as Trello numbers them.
 	Reposition(ctx context.Context, t tasks.Task, pos string) error
@@ -185,10 +189,14 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 
 	var header line
 	if tp.view == nil {
-		screen = titleFields(cols, "ALL TASKS", now)
+		screen = titleFields(cols, "MY TASKS", now)
 		header = line{{Content: "TASKS", Color: go3270.Turquoise, Intense: true}}
 	} else {
-		screen = titleFields(cols, "TRELLO LIST", now)
+		heading := "TRELLO LIST"
+		if tp.view.dest.BoardID == tasklistBoard {
+			heading = "TASKLIST"
+		}
+		screen = titleFields(cols, heading, now)
 		header = line{{Content: tp.view.dest.String(), Color: go3270.Turquoise, Intense: true}}
 	}
 	filterCol := len(taskFilterLabel) + 1
@@ -273,19 +281,21 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 			continue
 		}
 		if prefix != "" {
-			// A recurring task past due has them, with when it was due, in
-			// red, as the dashboard has when.
+			// A task past due has them, with when it was due, in red, as the
+			// dashboard has when.
 			tags := go3270.Field{Row: row, Col: taskTitleCol, Content: prefix, Color: go3270.Turquoise, Autoskip: true}
-			if r, ok := recurringOf(t); ok && pastDue(r, now) {
+			if r, ok := recurringOf(t); ok && pastDue(r, now) || overdue(t, now) {
 				tags.Color, tags.Intense = go3270.Red, true
 			}
 			screen = append(screen, tags)
 		}
-		// A recurring task is colored by when it is due, as on the
-		// dashboard.
+		// A recurring task is colored by when it is due, and any other is
+		// red once overdue, as on the dashboard.
 		color, intense := go3270.Green, true
 		if r, ok := recurringOf(t); ok {
 			color, intense = recurringColor(r, now)
+		} else if overdue(t, now) {
+			color = go3270.Red
 		}
 		screen = append(screen, go3270.Field{
 			Row: row, Col: titleCol, Content: truncate(t.Title, width),
@@ -342,10 +352,19 @@ func buildTaskConfirm(rows, cols int, now time.Time, tp *taskPageState) go3270.S
 	}
 	screen = appendConfirmList(screen, rows, cols, lines)
 	note := "Their Trello cards will be marked complete and taken off their lists."
-	switch n := countFunc(ts, isRecurring); {
-	case n == len(ts):
+	recurs, listed := countFunc(ts, isRecurring), countFunc(ts, inTasklist)
+	switch cards := len(ts) - recurs - listed; {
+	case listed == len(ts):
+		note = "They will be deleted from their tasklists."
+	case recurs == len(ts):
 		note = "They will be marked complete now, and come due again as scheduled."
-	case n > 0:
+	case listed > 0 && recurs > 0 && cards > 0:
+		note = "Tasklist tasks are deleted, cards archived and recurring tasks rescheduled."
+	case listed > 0 && recurs > 0:
+		note = "Tasklist tasks are deleted; recurring tasks come due again."
+	case listed > 0:
+		note = "Trello cards will be taken off their lists; tasklist tasks are deleted."
+	case recurs > 0:
 		note = "Trello cards will be taken off their lists; recurring tasks come due again."
 	}
 	screen = append(screen, placeLine(rows-3, cols, line{{Content: note, Color: go3270.Turquoise}})...)
@@ -472,7 +491,9 @@ func (tp *taskPageState) handleList(resp go3270.Response, all []tasks.Task, tota
 		case src == nil:
 			tp.message, tp.isError = "Changing tasks is not available.", true
 		case resp.AID == go3270.AIDPF5 && slices.ContainsFunc(marked, isRecurring):
-			tp.message, tp.isError = "Recurring tasks cannot be moved to Trello; unmark them first.", true
+			tp.message, tp.isError = "Recurring tasks cannot be moved; unmark them first.", true
+		case resp.AID == go3270.AIDPF5 && slices.ContainsFunc(marked, inTasklist) && countFunc(marked, inTasklist) != len(marked):
+			tp.message, tp.isError = "Move tasklist and Trello tasks separately.", true
 		case resp.AID == go3270.AIDPF5:
 			tp.moving = marked
 			return taskListMove
@@ -559,6 +580,16 @@ func (tp *taskPageState) reorder(resp go3270.Response, all []tasks.Task, src Tas
 		pos, where = "bottom", "down"
 	default:
 		pos, where = midpoint(list[i+1].Pos, list[i+2].Pos), "down"
+	}
+	if inTasklist(t) {
+		// Use stable IDs instead of Trello positions for a tasklist's task.
+		before := 0
+		if up {
+			before = list[i-1].Entry.ID
+		} else if i+2 < len(list) {
+			before = list[i+2].Entry.ID
+		}
+		pos = strconv.Itoa(before)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
 	defer cancel()

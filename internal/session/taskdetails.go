@@ -23,13 +23,15 @@ type TaskDetailer interface {
 }
 
 // The task details screen (PF1 on a task screen): a task's card: its
-// title, typed over to rename it, then, only to look at, its list, due
-// date, labels, notes, checklists and comments, a page at a time, from the
+// title, typed over to rename it, its list, its due date, typed over to
+// change it, then, only to look at, its labels, notes, checklists and
+// comments, a page at a time, from the
 // heading down to above the message row. The title is an input field of
 // as many rows as it needs, up to detailsTitleMaxRows, on the first page.
 const (
 	detailsFirstRow     = 2
 	detailsTitleField   = "dtitle"
+	detailsDueField     = "ddue"
 	detailsTitleMaxRows = 4
 )
 
@@ -45,8 +47,16 @@ type taskDetailsState struct {
 	shown string
 	typed *string
 
-	// leaveArmed is set by PF3 with a title not saved: a second PF3 leaves
-	// without saving it.
+	// shownDue and typedDue are the same of the due date.
+	shownDue string
+	typedDue *string
+
+	// cursorOnDue puts the cursor on the due date, which is what the
+	// message is about.
+	cursorOnDue bool
+
+	// leaveArmed is set by PF3 with either not saved: a second PF3 leaves
+	// without saving.
 	leaveArmed bool
 
 	// message reports the last key's outcome; isError colors it.
@@ -87,7 +97,8 @@ func (d *taskDetailsState) titleRows(cols, perPage int) int {
 
 // detailLines are the lines of the details screen, each fitting width
 // columns, at now: long text wrapped, indented under its heading. The first
-// titleRows are nil, for the title field.
+// titleRows are nil, for the title field, and so is the one at dueLine, for
+// the due date's.
 func (d *taskDetailsState) detailLines(width, titleRows int, now time.Time) []line {
 	var out []line
 	add := func(f ...go3270.Field) { out = append(out, line(f)) }
@@ -114,16 +125,7 @@ func (d *taskDetailsState) detailLines(width, titleRows int, now time.Time) []li
 		text("Could not read the details: "+d.err.Error(), 0, go3270.Red, true)
 		return out
 	}
-	if !det.Due.IsZero() {
-		due := line{{Content: "Due " + det.Due.In(now.Location()).Format("Mon Jan 2 15:04"), Color: go3270.Yellow}}
-		switch {
-		case det.DueComplete:
-			due = append(due, go3270.Field{Content: "(complete)", Color: go3270.Green})
-		case det.Due.Before(now):
-			due = append(due, go3270.Field{Content: "(overdue)", Color: go3270.Red, Intense: true})
-		}
-		add(due...)
-	}
+	out = append(out, nil)
 	if len(det.Labels) > 0 {
 		text("Labels: "+strings.Join(det.Labels, ", "), 0, go3270.Pink, false)
 	}
@@ -172,8 +174,35 @@ func (d *taskDetailsState) detailLines(width, titleRows int, now time.Time) []li
 	return out
 }
 
+// dueLine is which line the due date's field is on, after the title's
+// titleRows and the list, if the details, and so the date, could be read.
+func dueLine(titleRows int) int { return titleRows + 1 }
+
+// dueNote says more of the card's due date than its field does, at now: the
+// day of the week, the time if it has one of its own, and whether it is
+// complete or overdue.
+func (d *taskDetailsState) dueNote(now time.Time) go3270.Field {
+	det := d.details
+	if det.Due.IsZero() {
+		return go3270.Field{Content: dueHint, Color: go3270.Blue}
+	}
+	due := det.Due.In(now.Location())
+	text := due.Format("Mon Jan 2")
+	if !dueAllDay(due) {
+		text += due.Format(" 15:04")
+	}
+	switch {
+	case det.DueComplete:
+		return go3270.Field{Content: text + " (complete)", Color: go3270.Green}
+	case now.After(due):
+		return go3270.Field{Content: text + " (overdue)", Color: go3270.Red, Intense: true}
+	}
+	return go3270.Field{Content: text, Color: go3270.Yellow}
+}
+
 // buildTaskDetails renders a page of the task details, and where the
-// cursor goes: the title, on the first page; otherwise the bottom row, as
+// cursor goes: the title, or the due date if that is what needs fixing, on
+// the first page; otherwise the bottom row, as
 // there is nothing to type.
 func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (screen go3270.Screen, cursorRow, cursorCol int) {
 	screen = titleFields(cols, "TASK DETAILS", now)
@@ -206,6 +235,21 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 			go3270.Field{Row: last, Col: cols - 1},
 		)
 		cursorRow, cursorCol = detailsFirstRow, 1
+		if at := dueLine(titleRows); d.err == nil && at < perPage {
+			d.shownDue = dueField(d.details.Due, now.Location())
+			due := d.shownDue
+			if d.typedDue != nil {
+				due = *d.typedDue
+			}
+			note := d.dueNote(now)
+			fields := dueInput(detailsFirstRow+at, cols, detailsDueField, due, note.Content)
+			last := &fields[len(fields)-1]
+			last.Color, last.Intense = note.Color, note.Intense
+			screen = append(screen, fields...)
+			if d.cursorOnDue {
+				cursorRow, cursorCol = detailsFirstRow+at, len(dueLabel)+2
+			}
+		}
 	}
 
 	message, color := d.message, go3270.Red
@@ -215,9 +259,9 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 			color = go3270.Blue
 			switch {
 			case totalPages == 1:
-				message = "Type over the title and press Enter to rename. PF3 goes back to the tasks."
+				message = "Type over the title or due date, then press Enter to save. PF3 goes back."
 			case shown == 0:
-				message = fmt.Sprintf("Page 1 of %d. Type over the title and press Enter to rename; PF8 pages.", totalPages)
+				message = fmt.Sprintf("Page 1 of %d. Type over the title or due date, then press Enter. PF8 pages.", totalPages)
 			default:
 				message = fmt.Sprintf("Page %d of %d. PF7 and PF8 page; PF3 goes back to the tasks.", shown+1, totalPages)
 			}
@@ -233,11 +277,11 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 }
 
 // handle acts on a key on the task details, returning whether to go back
-// to the task screen. Enter renames the task to the title typed over, if
-// any, through src; PF7 and PF8 page, keeping it typed; PF3 goes back, a
-// second time with a title typed and not saved, which is then dropped.
-func (d *taskDetailsState) handle(resp go3270.Response, src TaskSource, logf func(string, ...any)) (back bool) {
-	d.message, d.isError = "", false
+// to the task screen. Enter saves the title and due date typed over, if
+// any, through src, the date in loc; PF7 and PF8 page, keeping it typed; PF3 goes back, a
+// second time with either typed and not saved, which is then dropped.
+func (d *taskDetailsState) handle(resp go3270.Response, src TaskSource, loc *time.Location, logf func(string, ...any)) (back bool) {
+	d.message, d.isError, d.cursorOnDue = "", false, false
 	armed := d.leaveArmed
 	d.leaveArmed = false
 
@@ -248,22 +292,38 @@ func (d *taskDetailsState) handle(resp go3270.Response, src TaskSource, logf fun
 			d.typed = nil
 		}
 	}
+	if v, sent := resp.Values[detailsDueField]; sent {
+		d.typedDue = &v
+		if strings.TrimSpace(v) == d.shownDue {
+			d.typedDue = nil
+		}
+	}
 
 	switch resp.AID {
 	case go3270.AIDPF3:
-		if d.typed != nil && !armed {
+		if (d.typed != nil || d.typedDue != nil) && !armed {
 			d.leaveArmed = true
 			d.message, d.isError = "Not saved: press Enter to save, or PF3 again to leave without saving.", true
 			return false
 		}
-		d.typed = nil
+		d.typed, d.typedDue = nil, nil
 		return true
 	case go3270.AIDPF7:
 		d.page = max(d.page-1, 0)
 	case go3270.AIDPF8:
 		d.page++ // the next draw keeps it to the pages there are
 	case go3270.AIDEnter:
+		// A date that is not one stops both.
+		due, err := d.parseTypedDue(loc)
+		if err != nil {
+			d.page = 0
+			d.message, d.isError, d.cursorOnDue = upperFirst(err.Error())+".", true, true
+			return false
+		}
 		d.rename(src, logf)
+		if !d.isError {
+			d.setDue(src, due, logf)
+		}
 	}
 	return false
 }
@@ -294,4 +354,40 @@ func (d *taskDetailsState) rename(src TaskSource, logf func(string, ...any)) {
 	logf("renamed task %q to %q", d.task.Title, title)
 	d.task.Title, d.details.Title, d.typed = title, title, nil
 	d.message = fmt.Sprintf("Renamed to %q.", title)
+}
+
+// parseTypedDue is the due date typed over the card's, in loc, keeping the
+// time of day the card has.
+func (d *taskDetailsState) parseTypedDue(loc *time.Location) (time.Time, error) {
+	if d.typedDue == nil {
+		return d.details.Due, nil
+	}
+	return parseDue(*d.typedDue, d.details.Due, loc)
+}
+
+// setDue makes the task due at due, if a due date was typed, keeping it
+// typed if it cannot. What it says goes after what renaming said.
+func (d *taskDetailsState) setDue(src TaskSource, due time.Time, logf func(string, ...any)) {
+	if d.typedDue == nil {
+		return
+	}
+	if src == nil {
+		d.message, d.isError = "Changing the due date is not available.", true
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
+	defer cancel()
+	if err := src.SetDue(ctx, d.task, due); err != nil {
+		logf("changing the due date of task %q: %v", d.task.Title, err)
+		d.message, d.isError = "The due date was not changed: "+err.Error(), true
+		return
+	}
+	shown := dueField(due, due.Location())
+	logDue(logf, d.task.Title, shown)
+	d.task.Due, d.details.Due, d.details.DueComplete, d.typedDue = due, due, false, nil
+	said := "Removed the due date."
+	if shown != "" {
+		said = "Due " + shown + "."
+	}
+	d.message = strings.TrimSpace(d.message + " " + said)
 }

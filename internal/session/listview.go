@@ -83,6 +83,10 @@ func (v *listView) Rename(ctx context.Context, t tasks.Task, title string) error
 	return v.changed(v.backend.Rename(ctx, t, title))
 }
 
+func (v *listView) SetDue(ctx context.Context, t tasks.Task, due time.Time) error {
+	return v.changed(v.backend.SetDue(ctx, t, due))
+}
+
 func (v *listView) Reposition(ctx context.Context, t tasks.Task, pos string) error {
 	return v.changed(v.backend.Reposition(ctx, t, pos))
 }
@@ -96,9 +100,9 @@ func (a listAdder) Destinations() ([]tasks.Destination, error) {
 }
 
 // Add adds a card at the bottom of the list, returning its number there.
-func (a listAdder) Add(ctx context.Context, title string, d tasks.Destination) (int, error) {
+func (a listAdder) Add(ctx context.Context, title string, due time.Time, d tasks.Destination) (int, error) {
 	n := len(a.v.Snapshot().Tasks) + 1
-	if _, err := a.v.backend.Add(ctx, title, d); err != nil {
+	if _, err := a.v.backend.Add(ctx, title, due, d); err != nil {
 		return 0, a.v.changed(err)
 	}
 	return n, a.v.changed(nil)

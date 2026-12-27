@@ -75,7 +75,7 @@ func TestChanges(t *testing.T) {
 		return cards
 	}
 
-	if _, err := c.Add(ctx, "Water the plants", today); err != nil {
+	if _, err := c.Add(ctx, "Water the plants", time.Time{}, today); err != nil {
 		t.Fatal(err)
 	}
 	cards := read(today)
@@ -194,5 +194,32 @@ func TestSeed(t *testing.T) {
 	}
 	if _, ok, _ := store.Authenticate(ctx, "demo", "dashdemo"); !ok {
 		t.Error("seeding again did not put the password back")
+	}
+}
+
+// TestDue checks that due dates given and taken off through the real client
+// last.
+func TestDue(t *testing.T) {
+	c := fakeCache(t)
+	ctx := context.Background()
+	today := tasks.Destination{BoardID: "b-work", ListID: "l-today"}
+	due := time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC)
+	if _, err := c.Add(ctx, "Water the plants", due, today); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []time.Time{due, due.Add(24 * time.Hour), {}} {
+		cards, err := c.Cards(ctx, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := cards[len(cards)-1]
+		if want != due {
+			if err := c.SetDue(ctx, last, want); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if d, err := c.Details(ctx, last.CardID); err != nil || !d.Due.Equal(want) {
+			t.Errorf("due %v, %v; want %v", d.Due, err, want)
+		}
 	}
 }

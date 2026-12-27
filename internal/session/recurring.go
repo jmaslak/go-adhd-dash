@@ -4,9 +4,11 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/racingmars/go3270"
 
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
@@ -98,36 +101,48 @@ func recurringTask(r recurring.Task, n int, now time.Time) tasks.Task {
 var errNoTrello = errors.New("no Trello lists are linked; link them in SETTINGS")
 
 // userTasks is the task screen's TaskSource for a user's own tasks: their
-// Trello tasks (trello, nil for none), then their recurring tasks, in
-// store, which are archived by marking them done.
+// Trello tasks (trello, nil for none), then those on their tasklists
+// (tasklists, nil for none), which are archived by deleting them, then
+// their recurring tasks (store, nil for none), which are archived by
+// marking them done.
 type userTasks struct {
-	trello TaskBackend
-	store  *recurring.Store
-	owner  int
-	now    func() time.Time
+	trello    TaskBackend
+	tasklists *tasklist.Store
+	store     *recurring.Store
+	owner     int
+	now       func() time.Time
 }
 
-// ownTasks is u's tasks for the task screen: their Trello tasks and their
-// recurring tasks; nil for a user with neither, or none.
-func (cfg Config) ownTasks(u *users.User) TaskSource {
+// ownTasks combines Trello, tasklist and recurring tasks for the signed-in user.
+func (cfg Config) ownTasks(u *users.User) TaskBackend {
 	trello := taskBackend(cfg.tasksFor(u))
 	switch {
-	case cfg.Recurring != nil && u != nil:
-		return userTasks{trello: trello, store: cfg.Recurring, owner: u.ID, now: func() time.Time { return time.Now().In(cfg.locationFor(u)) }}
+	case (cfg.Recurring != nil || cfg.Tasklists != nil) && u != nil:
+		return userTasks{tasklists: cfg.Tasklists, trello: trello, store: cfg.Recurring, owner: u.ID, now: func() time.Time { return time.Now().In(cfg.locationFor(u)) }}
 	case trello == nil:
 		return nil
 	}
 	return trello
 }
 
-// Snapshot is the Trello tasks, then every recurring task, numbered on
-// from them. Without Trello, the recurring tasks are as fetched now; one
-// failure to read them is reported as a failed fetch.
+// Snapshot is the Trello tasks, then those on the tasklists shown, then
+// every recurring task, numbered on from each other. Without Trello, the
+// others are as fetched now; a failure to read either is reported as a
+// failed fetch.
 func (u userTasks) Snapshot() tasks.Snapshot {
 	now := u.now()
 	snap := tasks.Snapshot{Fetched: now}
 	if u.trello != nil {
 		snap = u.trello.Snapshot()
+	}
+	if u.tasklists != nil {
+		var err error
+		snap.Tasks, err = withEntries(u.tasklists, u.owner, snap.Tasks, now.Location())
+		snap.Err = errors.Join(snap.Err, err)
+	}
+	snap.Tasks = withDueTags(snap.Tasks, now)
+	if u.store == nil {
+		return snap
 	}
 	list, err := u.store.List(u.owner)
 	if err != nil {
@@ -139,8 +154,12 @@ func (u userTasks) Snapshot() tasks.Snapshot {
 	return snap
 }
 
-// Archive marks a recurring task done, now, or archives a Trello one.
+// Archive marks a recurring task done, now, deletes one on a tasklist, or
+// archives a Trello one.
 func (u userTasks) Archive(ctx context.Context, t tasks.Task) error {
+	if inTasklist(t) {
+		return u.tasklists.Delete(u.owner, t.Entry.ID)
+	}
 	if r, ok := recurringOf(t); ok {
 		_, err := u.store.Done(u.owner, r.ID, r.Due, u.now())
 		return err
@@ -151,7 +170,13 @@ func (u userTasks) Archive(ctx context.Context, t tasks.Task) error {
 	return u.trello.Archive(ctx, t)
 }
 
+// Rename changes t's title, wherever it is kept.
 func (u userTasks) Rename(ctx context.Context, t tasks.Task, title string) error {
+	if inTasklist(t) {
+		e := *t.Entry
+		e.Title = title
+		return u.tasklists.Save(u.owner, e)
+	}
 	if r, ok := recurringOf(t); ok {
 		return u.store.Rename(u.owner, r.ID, title)
 	}
@@ -161,17 +186,51 @@ func (u userTasks) Rename(ctx context.Context, t tasks.Task, title string) error
 	return u.trello.Rename(ctx, t, title)
 }
 
+// SetDue makes t due at due, or with due zero, takes its due date off. One
+// on a tasklist is due on due's day, where due is.
+func (u userTasks) SetDue(ctx context.Context, t tasks.Task, due time.Time) error {
+	switch {
+	case inTasklist(t):
+		e := *t.Entry
+		e.Due = dueField(due, due.Location())
+		return u.tasklists.Save(u.owner, e)
+	case isRecurring(t):
+		return errors.New("a recurring task is due by its schedule")
+	case u.trello == nil:
+		return errNoTrello
+	}
+	return u.trello.SetDue(ctx, t, due)
+}
+
+// Move moves t to d: from a Trello list to another, or from a tasklist to
+// another.
 func (u userTasks) Move(ctx context.Context, t tasks.Task, d tasks.Destination) error {
 	switch {
+	case inTasklist(t):
+		if d.BoardID != tasklistBoard {
+			return errors.New("choose a tasklist")
+		}
+		return u.tasklists.Move(u.owner, t.Entry.ID, d.List, 0)
+	case d.BoardID == tasklistBoard:
+		return errors.New("choose a Trello list")
 	case isRecurring(t):
-		return errors.New("a recurring task cannot be moved to Trello")
+		return errors.New("a recurring task cannot be moved")
 	case u.trello == nil:
 		return errNoTrello
 	}
 	return u.trello.Move(ctx, t, d)
 }
 
+// Reposition moves t within its list. For one on a tasklist, pos is the ID
+// of the entry to put it before, or 0 for the end.
 func (u userTasks) Reposition(ctx context.Context, t tasks.Task, pos string) error {
+	if inTasklist(t) {
+		before, err := strconv.Atoi(pos)
+		if err != nil {
+			return err
+		}
+		return u.tasklists.Move(u.owner, t.Entry.ID, t.Entry.List, before)
+	}
 	switch {
 	case isRecurring(t):
 		return errors.New("recurring tasks are in the order they come due")
@@ -181,18 +240,74 @@ func (u userTasks) Reposition(ctx context.Context, t tasks.Task, pos string) err
 	return u.trello.Reposition(ctx, t, pos)
 }
 
+// Boards are the user's Trello boards, then the board of their tasklists.
+// If either cannot be read, the other is given with the error.
 func (u userTasks) Boards(ctx context.Context) ([]tasks.Board, error) {
-	if u.trello == nil {
-		return nil, errNoTrello
+	var boards []tasks.Board
+	err := u.unlinked()
+	if u.trello != nil {
+		boards, err = u.trello.Boards(ctx)
 	}
-	return u.trello.Boards(ctx)
+	if u.tasklists == nil {
+		return boards, err
+	}
+	lists, listsErr := u.readTasklists()
+	if listsErr != nil {
+		return boards, cmp.Or(err, listsErr)
+	}
+	b := tasks.Board{ID: tasklistBoard, Name: tasklistBoardName}
+	for _, l := range lists {
+		b.Lists = append(b.Lists, tasks.List{ID: tasklistDest(l).ListID, Name: l.Name})
+	}
+	return append(slices.Clip(boards), b), err
 }
 
+// Destinations are the lists on the user's task screen, which are those a
+// task can be added to from there: the Trello lists their tasks are read
+// from, then the tasklists shown. If either cannot be read, the other is given with the
+// error.
 func (u userTasks) Destinations() ([]tasks.Destination, error) {
-	if u.trello == nil {
-		return nil, errNoTrello
+	var dests []tasks.Destination
+	err := u.unlinked()
+	if u.trello != nil {
+		dests, err = u.trello.Destinations()
 	}
-	return u.trello.Destinations()
+	if u.tasklists == nil {
+		return dests, err
+	}
+	lists, listsErr := u.readTasklists()
+	if listsErr != nil {
+		return dests, cmp.Or(err, listsErr)
+	}
+	dests = slices.Clip(dests)
+	for _, l := range lists {
+		if l.Shown {
+			dests = append(dests, tasklistDest(l))
+		}
+	}
+	return dests, err
+}
+
+// unlinked is the error of having no Trello linked, which is none for a
+// user with tasklists, who can do without.
+func (u userTasks) unlinked() error {
+	if u.tasklists != nil {
+		return nil
+	}
+	return errNoTrello
+}
+
+// errTasklists is the error of tasklists that could not be read, to tell it
+// from one of Trello's.
+var errTasklists = errors.New("could not read your tasklists")
+
+// readTasklists are the user's tasklists.
+func (u userTasks) readTasklists() ([]tasklist.List, error) {
+	lists, err := u.tasklists.Lists(u.owner)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errTasklists, err)
+	}
+	return lists, nil
 }
 
 // recurringDashTag is where a task's tags go for a recurring task in the

@@ -113,9 +113,9 @@ node, is set aside likewise; the flag must then be plugged in again.
 
 `-backup`, or admin menu option `8`, saves the configuration and data,
 the users file (users, passwords, Google and Trello links, the OAuth
-clients, the site address) and the database, in one archive in
-`-backup-dir` (`~/backup`), named for when it was made (`-backup` then
-exits):
+clients, the site address), the database and every user's tasklists, in one
+archive in `-backup-dir` (`~/backup`), named for when it was made
+(`-backup` then exits):
 
 ```
 adhd-dash -backup
@@ -133,11 +133,11 @@ directory is looked for in `-backup-dir` if it is not in the current one.
 The server must be stopped first: while it runs it holds
 `<db>.lock` locked, and a restore (or a second server on the
 same files) refuses to start. Everything in the archive is checked before
-anything is replaced (the users file must be valid, the database sound),
-and what is replaced is backed up first, to undo the restore with. What the
-archive does not hold is left as it is. A backup made before the
-database was renamed (holding `adhd-dash-checklists.db`) restores the
-same.
+anything is replaced (the users file must be valid, the database sound, the
+tasklists readable), and what is replaced is backed up first, to undo the
+restore with. What the archive does not hold is left as it is, such as the
+tasklists of a user it has none for. A backup made before the database was
+renamed (holding `adhd-dash-checklists.db`) restores the same.
 
 ```
 adhd-dash -restore adhd-dash-20261002-174428.tar.gz
@@ -184,8 +184,8 @@ sudo systemctl start adhd-dash
 | `-db` | `~/adhd-dash.db` | SQLite database the checklists, recurring tasks and each user's timer are kept in; at its default, one at the old default, `~/adhd-dash-checklists.db`, is renamed to it at startup (see [The database](#the-database)) |
 | `-checklist-json` | `~/adhd-dash-checklists.json` | JSON file checklists were kept in before there was a database, imported into `-db` at startup, then renamed with `.imported` added |
 | `-users-file` | `~/adhd-dash-users.json` | JSON file the users are kept in |
-| `-backup` | `false` | back up `-users-file` and `-db` into `-backup-dir`, then exit (see [Backups](#backups)) |
-| `-restore` | (none) | restore `-users-file` and `-db` from a backup, backing up what it replaces first, then exit; the server must be stopped |
+| `-backup` | `false` | back up `-users-file`, `-db` and the tasklists into `-backup-dir`, then exit (see [Backups](#backups)) |
+| `-restore` | (none) | restore `-users-file`, `-db` and the tasklists from a backup, backing up what it replaces first, then exit; the server must be stopped |
 | `-backup-dir` | `~/backup` | where `-backup` writes, and where `-restore` looks for a file named without a directory |
 | `-max-connections` | `64` | most connections open at once; `0` for no limit |
 | `-max-connections-per-ip` | `16` | most open at once from one address (an IPv6 one by its /64); `0` for no limit |
@@ -210,20 +210,19 @@ calendar information at all.
   cursor is on in the task list, or redraw now
 - `PF3`: disconnect
 
-After the Trello tasks, the dashboard's task list has the recurring tasks
-that are due, each tagged `[recurring]`, with when it came
-due (`(due 09:00)`, or `(due Fri 08:00)` for an earlier day). One due for
-over an hour, past due, has its title and when in red. Those due later
-today are listed too, with when they come due (`(due 15:30)`): in blue,
-not counted as open, then in green, counted, from an hour before they come
-due (listed then even if that is just after midnight). One set to `Hide`
-until due is left off until it comes due. It ends with
-the starred checklists, each as a task
-tagged `[checklist]` with how many of its items are done.
-Both are counted in the number of tasks open. Move the cursor onto a
-checklist and press `Enter` to open
-it. The task screen (`PF10`) lists the tasks and every recurring task, but
-no checklists.
+After the Trello tasks and the tasks on the user's tasklists, the
+dashboard's task list has the recurring tasks that are due, each tagged
+`[recurring]`, with when it came due (`(due 09:00)`, or `(due Fri 08:00)`
+for an earlier day). One due for over an hour, past due, has its title and
+when in red. Those due later today are listed too, with when they come due
+(`(due 15:30)`): in blue, not counted as open, then in green, counted, from
+an hour before they come due (listed then even if that is just after
+midnight). One set to `Hide` until due is left off until it comes due. It
+ends with the starred checklists, each as a task tagged `[checklist]` with
+how many of its items are done. Both are counted in the number of tasks
+open. Move the cursor onto a checklist and press `Enter` to open it. The
+task screen (`PF10`) lists the tasks and every recurring task, but no
+checklists.
 
 The dashboard has a command line (`Command ===>`) above the bottom banner.
 Type a command and press `Enter`; `help` lists them all, with the PF key that
@@ -239,7 +238,8 @@ stands, chosen by number as the admin menu's are: `1` changes their
 password, `2` connects their Google calendar and chooses its calendars
 (showing, e.g., "connected, 2 calendars shown"), `3` links Trello and
 chooses their task lists, `4` sets their general preferences, `5` tests the
-terminal, and `6` sets their own PurpleAir sensor (showing "sensor 12345").
+terminal, `6` sets their own PurpleAir sensor (showing "sensor 12345"),
+and `7` sets up their tasklists.
 Each of those comes back to the settings screen, saying what was
 done.
 
@@ -273,7 +273,21 @@ received (quoted, so that spaces and odd characters show), the key, and
 where the cursor was. `PA1`-`PA3` and `Clear` send neither what was typed
 nor the cursor, and the screen says so. `PF3` goes back.
 
-The preferences screen has five. `Avoid flashing` is `Y` or `N`
+The tasklists screen is for the user's own lists of one-time tasks, kept by
+the server rather than in Trello. Each user starts with one, `Inbox`. Type a
+name on a blank row to add a tasklist, or over a name to rename it, its
+tasks staying on it. Clear a name to remove a tasklist; its tasks must be
+moved or completed first, and one tasklist must be left. Each has an `X`,
+which shows its tasks on the task screen and the dashboard, and a tag, up
+to 10 characters (no spaces, commas or brackets), for its tasks to be shown
+with, as `[tag] title`; a tasklist with none shows its tasks' titles alone.
+One without the `X` can still be seen with `PF9` on the task screen, and
+have tasks added from there or moved to it. Names are green when shown, turquoise when
+not, and blank rows are red. `PF7` and `PF8` page, `Enter` saves every
+page, and `PF3` goes back; with edits not saved it warns first, and `PF3`
+again goes back without saving.
+
+On the main preferences screen, `Avoid flashing` is `Y` or `N`
 (blank is `N`). With `Y`, nothing flashes: the timer shows `DONE`
 steadily, in red, rather than flashing the screen, and the dashboard's
 line about a timer whose time is up is steadily red. `Weather location`
@@ -378,8 +392,8 @@ The admin menu (`admin`) lists its options by number; type one on the
   email its privacy policy and terms name (see [Web site](#web-site)).
 - `7`: the Trello API key every user links their Trello account through
   (see [Tasks](#tasks)).
-- `8`: back up the users and checklists, at once, as `-backup` does; the
-  menu says the archive's name and directory, or why it failed (see
+- `8`: back up the users, database and tasklists, at once, as `-backup`
+  does; the menu says the archive's name and directory, or why it failed (see
   [Backups](#backups)).
 - `9`: TLS: the domain name the server is reached at, which turns on TLS
   for terminals and HTTPS for the web pages, or blanked, turns them off,
@@ -548,29 +562,31 @@ hides are kept and still count: `PF5` and `PF6` act on every task marked,
 and the confirmation lists them all.
 
 - `PF1`: the task's details, to rename it: its notes, checklists and more
-  (below); on a recurring task, its screen, to edit it
+  (below); on a recurring task, its screen, to edit it; on a task on a
+  tasklist, its title and due date, to change them
 - `PF2`: add a recurring task (see [Recurring tasks](#recurring-tasks))
-- `PF4`: add a task
-- `PF5`: move the marked tasks to another Trello list, after confirmation
+- `PF4`: add a task to a tasklist or Trello list
+- `PF5`: move the marked tasks to another tasklist, or another Trello list,
+  after confirmation
 - `PF6`: complete the marked tasks, after confirmation
 - `PF7` / `PF8`: previous / next page
-- `PF9`: show the cards of any of your Trello lists, including those not on
+- `PF9`: show any tasklist or Trello list, including those not on
   the task list, on a task screen of their own
 - `PF10` / `PF11`: move the task marked (or, with none marked, the one the
-  cursor is on) up / down one place in its Trello list
+  cursor is on) up / down one place in its tasklist or Trello list
 - `Enter`: keep the marks typed, and apply the filter typed
 - `PF4` (on a confirmation): complete
 - `PF3`: back (from a confirmation, to the list with the marks kept)
 
 `PF1` shows the details of the task marked, or with none marked, the one the
-cursor is on, read from its Trello card: its full title, to type over, then,
-only to look at, its list, its due date (marked overdue, or complete), its labels, its notes
-(Trello's description), each of its checklists with how many items are
-done and each item checked `[X]` or not `[ ]`, and its newest twenty
-comments, long text wrapped, a page at a time (`PF7` / `PF8`). `PF3` goes
-back with the marks kept. It works on a list shown with `PF9` too. (The
-task screen's help row leaves out `PF5` and `PF6`, for room: the row above
-it says what they do.)
+cursor is on, read from its Trello card: its full title and its due date
+(marked overdue, or complete), to type over, then, only to look at, its
+list, its labels, its notes (Trello's description), each of its checklists
+with how many items are done and each item checked `[X]` or not `[ ]`, and
+its newest twenty comments, long text wrapped, a page at a time (`PF7` /
+`PF8`). `PF3` goes back with the marks kept. It works on a list shown with
+`PF9` too. (The task screen's help row leaves out `PF5` and `PF6`, for room:
+the row above it says what they do.)
 
 To rename a task, type over its title on its details screen (the first
 page; the field takes up to four rows, as the title needs) and press
@@ -583,20 +599,49 @@ keeps what was typed. A title cannot be blanked (to finish a task,
 complete it). A title too long for the field is shown cut short; typing
 over it renames the task to what is typed.
 
-`PF10` and `PF11` move one task within its own Trello list, past the task
-before or after it there: on the task screen, which lists several lists'
-tasks in turn, tasks of other lists in between are passed over. The cursor
-follows the task. It cannot go above the first of its list or below the
-last; to move it to another list, use `PF5`.
+A Trello card or a task on a tasklist can have a due date, typed as
+`yyyy-mm-dd` when adding it (`PF4`) or on its `PF1` screen; blank is none.
+It is due by the end of that day, in the user's time zone. The task screen
+shows it as a tag (`[due today]`, `[due Wed]`, `[due Jan 20]`) and the
+dashboard after the title, both in red, with the title, once it is overdue.
+It does not change the order of the tasks, set the busy light or add a
+calendar event. At Trello, a card's due date has a time too: one set here
+is 23:59, unless the card has a time already, which is kept and shown
+(`[due Wed 17:00]`). A card given a new due date is no longer marked
+complete, and one marked complete shows its due date only in its details.
 
-`PF4` adds a task: type its title, and the number of the Trello board and
-list to put it on, from those the user chose (with only one, it is picked
-already), then press `Enter`. A card is added at the bottom of that list, and
+`PF10` and `PF11` move one task within its own tasklist or Trello list, past
+the task before or after it there: on the task screen, which lists several
+lists' tasks in turn, tasks of other lists in between are passed over. The
+cursor follows the task. It cannot go above the first of its list or below
+the last; to move it to another list, use `PF5`.
+
+`PF4` adds a task: type its title, a due date if it has one, and the number
+of the tasklist or Trello list to put it on, from those whose tasks the task
+screen shows (with only one, it is picked already), then press `Enter`.
+Tasklists are set up on the `settings` screen, option `7`. To add to any
+other list, show it with `PF9` and press `PF4` there.
+
+`PF1` on a task on a tasklist changes its title and due date. Completing it
+deletes it.
+
+`PF5` moves tasks from one tasklist to another, but not between a tasklist
+and Trello, so mark the two separately. `PF9` shows a tasklist as it does a
+Trello list, and `PF4` there adds to it.
+
+The server adds `.tasks` to the users file's path for the directory,
+by default `~/adhd-dash-users.json.tasks/`. Each user's file is named
+after their numeric user ID, for example `3.json`. Backups include them
+(see [Backups](#backups)). A deleted user's tasklists, and the tasks on
+them, are deleted with them; any of a user no longer there are deleted when
+the server starts.
+
+When you pick a Trello list, a card is added at the bottom of that list, and
 the task screen comes back saying it was added; marks typed
 before `PF4` are kept. If the card cannot be added, the screen says why.
 `PF3` goes back without adding.
 
-`PF5` moves the marked tasks: it lists every open list on every Trello
+For Trello tasks, `PF5` lists every open list on every Trello
 board you can see, not only those your tasks come from (those show their
 tag), a page at a time (`PF7` / `PF8`). Type any character beside one and
 press `Enter`; a confirmation lists the tasks and the list, and `PF4` moves
@@ -607,16 +652,17 @@ it leaves. `PF3` on the confirmation picks another list; on the lists, it
 goes back with nothing moved. Moving stops at the first task that fails;
 it stays marked, to try again.
 
-`PF9` shows other lists: it lists every open list on every Trello board you
-can see, as `PF5` does (those your tasks come from show their tag), a page
+`PF9` lists every open list on every Trello board you can see, then the
+tasklists, as `PF5` does (those your tasks come from show their tag), a page
 at a time. Type any character beside one and press `Enter` to show its open
-cards on a task screen of their own (TRELLO LIST); the
+cards on a task screen of their own (TRELLO LIST, or TASKLIST); the
 heading says whether they are on your task list. It works as the task
 screen does: mark, move, complete, rename (from `PF1`), reorder and add (`PF4` adds to
 the bottom of that list), with the same keys. Its cards are read again
 after every change, and once a minute. `PF3` goes back to the lists, and
 `PF3` there to the task screen as it was left, with any marks kept; `PF9`
-also goes back to the lists.
+also goes back to the lists. If Trello cannot be read, the tasklists are
+still listed, with why in red above them.
 
 The task screen never redraws on a timer, since that would wipe marks typed
 but not yet sent.
@@ -632,8 +678,9 @@ try again.
 A recurring task is kept in `-db`, not Trello, and comes due at a time of
 day, in the user's time zone, on the days its schedule says. It shows on the
 dashboard's task list from then until it is completed on the task screen,
-which marks it done at that moment and gives it the next day it comes due. A user without
-Trello linked has the task screen for their recurring tasks alone.
+which marks it done at that moment and gives it the next day it comes due.
+A user without Trello linked has the task screen for their tasklists and
+recurring tasks alone.
 
 The task screen lists all of a user's recurring tasks after their Trello
 tasks, in the order they come due, each tagged

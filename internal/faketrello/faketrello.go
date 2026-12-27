@@ -244,10 +244,25 @@ type wireCard struct {
 	IDList string  `json:"idList"`
 	Pos    float64 `json:"pos"`
 	Closed bool    `json:"closed"`
+
+	Due         *time.Time `json:"due"` // null for none
+	DueComplete bool       `json:"dueComplete"`
 }
 
 func (c *card) wire() wireCard {
-	return wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed}
+	w := wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed, DueComplete: c.dueComplete}
+	if due := c.due.UTC(); !c.due.IsZero() {
+		w.Due = &due
+	}
+	return w
+}
+
+// parseDue is the due date sent as s: zero, for none, if it is empty.
+func parseDue(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.RFC3339, s)
 }
 
 // ServeHTTP answers one API call.
@@ -325,7 +340,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid value for idList or name", http.StatusBadRequest)
 			return
 		}
-		reply(s.addCard(listID, name).wire())
+		due, err := parseDue(q.Get("due"))
+		if err != nil {
+			http.Error(w, "invalid value for due", http.StatusBadRequest)
+			return
+		}
+		c := s.addCard(listID, name)
+		c.due = due
+		reply(c.wire())
 
 	case r.Method == http.MethodPut && strings.HasPrefix(p, "/1/cards/"):
 		c := s.find(strings.TrimPrefix(p, "/1/cards/"))
@@ -369,8 +391,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Get("closed") == "true" {
 			c.closed = true
 		}
-		if q.Get("dueComplete") == "true" {
-			c.dueComplete = true
+		if q.Has("due") {
+			due, err := parseDue(q.Get("due"))
+			if err != nil {
+				http.Error(w, "invalid value for due", http.StatusBadRequest)
+				return
+			}
+			c.due = due
+		}
+		if q.Has("dueComplete") {
+			c.dueComplete = q.Get("dueComplete") == "true"
 		}
 		reply(c.wire())
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/db"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
@@ -308,5 +309,98 @@ func TestRestoreOldName(t *testing.T) {
 	}
 	if got := checklistName(t, f); got != "before" {
 		t.Errorf("checklist %q; want the one backed up", got)
+	}
+}
+
+// TestTasklists checks that each user's tasklists are backed up and put
+// back, those of a user the backup has none for being left as they are.
+func TestTasklists(t *testing.T) {
+	f := setup(t)
+	f.Tasklists = f.Users + ".tasks"
+	dir := filepath.Join(t.TempDir(), "backup")
+	at := time.Date(2026, 10, 2, 17, 44, 28, 0, time.Local)
+	store := &tasklist.Store{Dir: f.Tasklists}
+	save := func(owner int, title string) {
+		t.Helper()
+		if err := store.Save(owner, tasklist.Entry{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(owner int, want string) {
+		t.Helper()
+		_, entries, err := store.Load(owner)
+		var got []string
+		for _, e := range entries {
+			got = append(got, e.Title)
+		}
+		if err != nil || strings.Join(got, " ") != want {
+			t.Errorf("user %d has %q, %v; want %q", owner, got, err, want)
+		}
+	}
+
+	none, err := Create(dir, f, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(1, "before")
+	save(2, "two")
+	path, err := Create(dir, f, at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(contents(t, path), " "); got != "manifest.json adhd-dash-users.json adhd-dash.db tasklists/1.json tasklists/2.json" {
+		t.Errorf("holds %s", got)
+	}
+
+	save(1, "after")
+	save(3, "three")
+	r, err := Restore(path, f, dir, at.Add(time.Hour))
+	if err != nil || r.Tasklists != 2 {
+		t.Fatalf("restored %+v, %v; want 2 users' tasklists", r, err)
+	}
+	check(1, "before")
+	check(3, "three")
+	if fi, err := os.Stat(filepath.Join(f.Tasklists, "1.json")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode after restoring: %v, %v", fi, err)
+	}
+	// What was replaced was backed up, and one with none changes nothing.
+	if _, err := Restore(r.Saved, f, dir, at.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "before after")
+	if r, err := Restore(none, f, dir, at.Add(3*time.Hour)); err != nil || r.Tasklists != 0 {
+		t.Errorf("restored %+v, %v; want no tasklists", r, err)
+	}
+	check(1, "before after")
+
+	// With no directory for them, as on a new machine, it is made.
+	if err := os.RemoveAll(f.Tasklists); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Restore(path, f, dir, at.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check(2, "two")
+
+	// Broken tasklists, or a name that is no user's, are refused.
+	broken := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(broken, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tasklists/1.json", "tasklists/x.json", "tasklists/../1.json"} {
+		bad := filepath.Join(t.TempDir(), "bad.tar.gz")
+		if err := writeArchive(bad, manifest{Created: at}, [][2]string{{name, broken}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Restore(bad, f, dir, at.Add(5*time.Hour)); err == nil {
+			t.Errorf("restored %s", name)
+		}
+	}
+	check(1, "before")
+	entries, _ := os.ReadDir(filepath.Dir(f.Users))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".restore-") {
+			t.Errorf("left %s", e.Name())
+		}
 	}
 }

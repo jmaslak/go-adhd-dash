@@ -30,6 +30,10 @@ type ListSource interface {
 // listPickTimeout bounds reading the boards.
 const listPickTimeout = time.Minute
 
+// listErrorRow is where the picker says why some lists are missing, above
+// its heading.
+const listErrorRow = 1
+
 // listSelField starts the name of a list's selection field.
 const listSelField = "dest:"
 
@@ -38,7 +42,8 @@ const listSelField = "dest:"
 // tasks to, or which list to view.
 type listPicker struct {
 	// dests are every open list on every board, in Trello's order, each
-	// with its tag if its tasks are read; loadErr is why there are none.
+	// with its tag if its tasks are read; loadErr is why there are none, or
+	// why some are missing.
 	dests   []tasks.Destination
 	loadErr error
 
@@ -52,10 +57,7 @@ func loadListPicker(src ListSource) listPicker {
 	ctx, cancel := context.WithTimeout(context.Background(), listPickTimeout)
 	defer cancel()
 	boards, err := src.Boards(ctx)
-	if err != nil {
-		p.loadErr = err
-		return p
-	}
+	p.loadErr = err
 	shown, _ := src.Destinations() // only for their tags
 	for _, b := range boards {
 		for _, l := range b.Lists {
@@ -66,7 +68,7 @@ func loadListPicker(src ListSource) listPicker {
 			p.dests = append(p.dests, d)
 		}
 	}
-	if len(p.dests) == 0 {
+	if len(p.dests) == 0 && p.loadErr == nil {
 		p.loadErr = errors.New("there are no open Trello lists")
 	}
 	return p
@@ -101,7 +103,15 @@ func (p *listPicker) build(rows, cols int, heading string) (screen go3270.Screen
 	}
 	screen = append(screen, placeLine(taskHeaderRow, cols, header)...)
 	if p.loadErr != nil {
-		screen = append(screen, placeLine(taskFirstRow, cols, line{{Content: "Could not read your Trello boards: " + p.loadErr.Error(), Color: go3270.Red, Intense: true}})...)
+		// In place of the lists, or above those there are.
+		row, text := taskFirstRow, "Could not read your Trello boards: "+p.loadErr.Error()
+		if len(p.dests) > 0 {
+			row = listErrorRow
+		}
+		if errors.Is(p.loadErr, errTasklists) {
+			text = upperFirst(p.loadErr.Error())
+		}
+		screen = append(screen, placeLine(row, cols, line{{Content: text, Color: go3270.Red, Intense: true}})...)
 	}
 	if len(pageDests) > 0 {
 		// As on the task list, underlined to the first row's attribute byte.

@@ -39,6 +39,7 @@ type fakeTasks struct {
 	archived []int
 	renamed  []string // number>title
 	repos    []string // number:pos
+	dues     []string // number>date and time, UTC
 	added    []string // list ID:title
 
 	details   tasks.Details // every card's
@@ -71,6 +72,14 @@ func (f *fakeTasks) Rename(_ context.Context, t tasks.Task, title string) error 
 	return nil
 }
 
+func (f *fakeTasks) SetDue(_ context.Context, t tasks.Task, due time.Time) error {
+	if t.Number == f.failOn {
+		return errors.New("Trello said no")
+	}
+	f.dues = append(f.dues, fmt.Sprintf("%d>%s", t.Number, due.UTC().Format("2006-01-02 15:04")))
+	return nil
+}
+
 func (f *fakeTasks) Reposition(_ context.Context, t tasks.Task, pos string) error {
 	if t.Number == f.failOn {
 		return errors.New("Trello said no")
@@ -79,7 +88,7 @@ func (f *fakeTasks) Reposition(_ context.Context, t tasks.Task, pos string) erro
 	return nil
 }
 
-func (f *fakeTasks) Add(_ context.Context, title string, d tasks.Destination) (int, error) {
+func (f *fakeTasks) Add(_ context.Context, title string, _ time.Time, d tasks.Destination) (int, error) {
 	f.added = append(f.added, d.ListID+":"+title)
 	return 99, nil
 }

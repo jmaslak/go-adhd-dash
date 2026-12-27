@@ -30,7 +30,14 @@ func startBrowse(src ListSource) browseState {
 
 // buildBrowse renders the Trello lists screen, and where the cursor goes.
 func buildBrowse(rows, cols int, now time.Time, b *browseState) (screen go3270.Screen, cursorRow, cursorCol int) {
-	screen = titleFields(cols, "TRELLO LISTS", now)
+	title := "TRELLO LISTS"
+	for _, d := range b.dests {
+		if d.BoardID == tasklistBoard {
+			title = "LISTS"
+			break
+		}
+	}
+	screen = titleFields(cols, title, now)
 	lists, cursorRow, cursorCol := b.build(rows, cols, "Show which list?")
 	screen = append(screen, lists...)
 

@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Joelle Maslak
 // All Rights Reserved - See License
 
-// Package backup saves the server's configuration and data, the users file
-// and the database, in one archive, and puts them back from one.
+// Package backup saves the server's configuration and data, the users file,
+// the database and the users' tasklists, in one archive, and puts them back from one.
 //
 // An archive is a gzipped tar file named for when it was made,
 // adhd-dash-YYYYMMDD-HHMMSS.tar.gz, holding manifest.json, saying what it
-// holds, then adhd-dash-users.json and adhd-dash.db, each if there was
-// one. One made while the database held only checklists has it as
+// holds, then adhd-dash-users.json, adhd-dash.db and each user's
+// tasklists, as tasklists/3.json for user 3, each if there was one. One made while the database held only checklists has it as
 // adhd-dash-checklists.db, which is restored the same. The users file
 // holds password hashes and Google and Trello tokens, so archives, and
 // their directory, are readable only by their owner.
@@ -22,11 +22,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/db"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
@@ -34,6 +37,25 @@ import (
 type Files struct {
 	Users string // the users file
 	DB    string // the database
+
+	// Tasklists is the directory of the users' tasklists, a file each.
+	Tasklists string
+}
+
+// dest is where f keeps the file called name in an archive; "" for one
+// that is not expected in one.
+func (f Files) dest(name string) string {
+	switch name {
+	case usersName:
+		return f.Users
+	case dbName:
+		return f.DB
+	}
+	dir, base := path.Split(name)
+	if _, ok := tasklist.FileOwner(base); ok && dir == tasklistsName && f.Tasklists != "" {
+		return filepath.Join(f.Tasklists, base)
+	}
+	return ""
 }
 
 // LockPath is the file a server holds locked while it uses f, so that f is
@@ -50,6 +72,9 @@ const (
 	usersName    = "adhd-dash-users.json"
 	dbName       = "adhd-dash.db"
 	oldDBName    = "adhd-dash-checklists.db" // in an archive made before
+
+	// tasklistsName starts the name of each user's tasklists.
+	tasklistsName = "tasklists/"
 )
 
 // Archive names: the prefix, when it was made, and the suffix.
@@ -60,13 +85,16 @@ const (
 )
 
 // ErrNothing reports that there was nothing to back up.
-var ErrNothing = errors.New("nothing to back up: neither the users file nor the database exists")
+var ErrNothing = errors.New("nothing to back up: there is no users file, database or tasklist")
 
 // manifest says when an archive was made, from where, and what it holds.
 type manifest struct {
 	Created time.Time `json:"created"`
 	Users   string    `json:"users,omitempty"` // the users file it is from
 	DB      string    `json:"db,omitempty"`    // the database it is from
+
+	// Tasklists is the directory its tasklists are from.
+	Tasklists string `json:"tasklists,omitempty"`
 }
 
 // DefaultDir is where backups are kept unless told otherwise: backup in
@@ -110,6 +138,16 @@ func Create(dir string, f Files, now time.Time) (string, error) {
 		entries = append(entries, [2]string{dbName, snapshot})
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", fmt.Errorf("backing up the database: %w", err)
+	}
+	// A user's tasklists are replaced whole when they change, so each file
+	// is as it was at one moment.
+	names, err := tasklist.Files(f.Tasklists)
+	if err != nil {
+		return "", fmt.Errorf("backing up: %w", err)
+	}
+	for _, name := range names {
+		m.Tasklists = f.Tasklists
+		entries = append(entries, [2]string{tasklistsName + name, filepath.Join(f.Tasklists, name)})
 	}
 	if len(entries) == 0 {
 		return "", ErrNothing
@@ -202,7 +240,11 @@ type Restored struct {
 	Created time.Time // when the archive was made
 	Users   bool      // whether the users file was restored
 	DB      bool      // whether the database was restored
-	Saved   string    // the backup made of what was replaced; "" if there was nothing
+
+	// Tasklists is how many users' tasklists were restored.
+	Tasklists int
+
+	Saved string // the backup made of what was replaced; "" if there was nothing
 }
 
 // ErrInUse reports that a server is using the files to be restored.
@@ -210,8 +252,8 @@ var ErrInUse = errors.New("a server is using these files; stop it first")
 
 // Restore puts back what the archive at path holds, over f, refusing
 // while a server holds f's lock. Everything in the archive is checked
-// before anything is replaced: the users file must be valid, and the
-// database sound. What is replaced is first backed up, into dir, as at
+// before anything is replaced: the users file must be valid, the
+// database sound, and the tasklists readable. What is replaced is first backed up, into dir, as at
 // now. What the archive does not hold is left as it is.
 func Restore(path string, f Files, dir string, now time.Time) (Restored, error) {
 	unlock, err := Lock(f.LockPath())
@@ -238,6 +280,13 @@ func Restore(path string, f Files, dir string, now time.Time) (Restored, error) 
 			return r, fmt.Errorf("the database in %s: %w", path, err)
 		}
 	}
+	for name, tmp := range staged {
+		if strings.HasPrefix(name, tasklistsName) {
+			if err := tasklist.Check(tmp); err != nil {
+				return r, fmt.Errorf("%s in %s: %w", name, path, err)
+			}
+		}
+	}
 
 	// Backing up the database replays any of its journal left by a server
 	// that stopped without closing it, so the journal can then go.
@@ -258,6 +307,18 @@ func Restore(path string, f Files, dir string, now time.Time) (Restored, error) 
 		}
 		r.DB = true
 	}
+	for name, tmp := range staged {
+		if !strings.HasPrefix(name, tasklistsName) {
+			continue
+		}
+		if err := os.MkdirAll(f.Tasklists, 0o700); err != nil {
+			return r, fmt.Errorf("restoring tasklists: %w", err)
+		}
+		if err := os.Rename(tmp, f.dest(name)); err != nil {
+			return r, fmt.Errorf("restoring tasklists: %w", err)
+		}
+		r.Tasklists++
+	}
 	if tmp, ok := staged[usersName]; ok {
 		if err := os.Rename(tmp, f.Users); err != nil {
 			return r, fmt.Errorf("restoring users: %w", err)
@@ -268,7 +329,7 @@ func Restore(path string, f Files, dir string, now time.Time) (Restored, error) 
 }
 
 // extract writes each file in the archive at path to a new file beside
-// where f keeps it, returning them by their names in the archive (the
+// where f keeps it (tasklists beside their directory), returning them by their names in the archive (the
 // database by its name now, whichever it has), and the archive's manifest.
 // Anything else in the archive is refused.
 func extract(path string, f Files) (staged map[string]string, m manifest, err error) {
@@ -296,7 +357,7 @@ func extract(path string, f Files) (staged map[string]string, m manifest, err er
 		if name == oldDBName {
 			name = dbName
 		}
-		dest := map[string]string{usersName: f.Users, dbName: f.DB}[name]
+		dest := f.dest(name)
 		switch {
 		case hdr.Typeflag != tar.TypeReg:
 			return staged, m, fmt.Errorf("the backup %s holds %s, which is not a file", path, hdr.Name)
@@ -308,7 +369,12 @@ func extract(path string, f Files) (staged map[string]string, m manifest, err er
 		case dest == "" || staged[name] != "":
 			return staged, m, fmt.Errorf("the backup %s holds %s, which is not expected", path, hdr.Name)
 		default:
-			tmp, err := os.CreateTemp(filepath.Dir(dest), ".restore-*")
+			dir := filepath.Dir(dest)
+			if strings.HasPrefix(name, tasklistsName) {
+				// Their directory may not be there: beside it, then.
+				dir = filepath.Dir(f.Tasklists)
+			}
+			tmp, err := os.CreateTemp(dir, ".restore-*")
 			if err != nil {
 				return staged, m, fmt.Errorf("restoring %s: %w", hdr.Name, err)
 			}

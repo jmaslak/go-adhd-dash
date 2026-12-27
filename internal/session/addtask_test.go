@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/racingmars/go3270"
 
@@ -22,14 +23,16 @@ type fakeAdder struct {
 	destErr error
 	err     error
 	added   []string
+	due     time.Time // of the last added
 }
 
 func (f *fakeAdder) Destinations() ([]tasks.Destination, error) { return f.dests, f.destErr }
 
-func (f *fakeAdder) Add(_ context.Context, title string, d tasks.Destination) (int, error) {
+func (f *fakeAdder) Add(_ context.Context, title string, due time.Time, d tasks.Destination) (int, error) {
 	if f.err != nil {
 		return 0, f.err
 	}
+	f.due = due
 	f.added = append(f.added, title+" -> "+d.String())
 	return 42, nil
 }
@@ -65,7 +68,7 @@ func TestAddTaskScreen(t *testing.T) {
 		adder TaskAdder
 		want  string
 	}{
-		{&fakeAdder{}, "No Trello lists are configured"},
+		{&fakeAdder{}, "No lists are shown on MY TASKS"},
 		{&fakeAdder{destErr: errors.New("reading the task configuration: bad")}, "reading the task configuration: bad"},
 		{nil, "not available"},
 	} {
@@ -103,7 +106,7 @@ func TestAddTaskHandle(t *testing.T) {
 		{"x", "3", "Type a board's number, 1 to 2.", true},
 		{"x", "z", "Type a board's number, 1 to 2.", true},
 	} {
-		if leave, added := a.handle(enter(c.title, c.board), adder); leave || added != "" || a.message != c.want || a.cursorOnBoard != c.onBoard || !a.isError {
+		if leave, added := a.handle(enter(c.title, c.board), adder, time.UTC); leave || added != "" || a.message != c.want || a.cursorOnBoard != c.onBoard || !a.isError {
 			t.Errorf("%q %q: leave %v, added %q, message %q, on board %v", c.title, c.board, leave, added, a.message, a.cursorOnBoard)
 		}
 		if a.title != c.title || a.board != c.board {
@@ -112,17 +115,17 @@ func TestAddTaskHandle(t *testing.T) {
 	}
 
 	adder.err = errors.New("trello: 1/cards: 401 Unauthorized")
-	if leave, _ := a.handle(enter("x", "2"), adder); leave || !strings.Contains(a.message, "Could not add: trello") {
+	if leave, _ := a.handle(enter("x", "2"), adder, time.UTC); leave || !strings.Contains(a.message, "Could not add: trello") {
 		t.Errorf("failed add: leave %v, message %q", leave, a.message)
 	}
 
 	adder.err = nil
-	leave, added := a.handle(enter(" write report ", " 2"), adder)
+	leave, added := a.handle(enter(" write report ", " 2"), adder, time.UTC)
 	if !leave || added != `Added "write report" to Work / To Do.` || fmt.Sprint(adder.added) != "[write report -> Work / To Do]" {
 		t.Errorf("add: leave %v, added %q, adder got %v", leave, added, adder.added)
 	}
 
-	if leave, _ := a.handle(go3270.Response{AID: go3270.AIDPF3}, adder); !leave {
+	if leave, _ := a.handle(go3270.Response{AID: go3270.AIDPF3}, adder, time.UTC); !leave {
 		t.Error("PF3 does not leave")
 	}
 }

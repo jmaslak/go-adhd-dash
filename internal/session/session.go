@@ -27,6 +27,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/busy"
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
@@ -79,6 +80,9 @@ type Config struct {
 
 	// Recurring keeps each user's recurring tasks; nil for none.
 	Recurring *recurring.Store
+
+	// Tasklists keeps each user's own lists of one-time tasks; nil for none.
+	Tasklists *tasklist.Store
 
 	// Shutdown stops the server from the admin menu; nil when it cannot be
 	// stopped from there.
@@ -286,10 +290,12 @@ func Handle(rawConn net.Conn, cfg Config) {
 	var tasksTP taskPageState
 	var cl checklistState
 	var at addTaskState
+	var lt entryState
 	var mv moveTaskState
 	var bs browseState
 	var tm timerState
 	var pf preferencesState
+	var tl tasklistsState
 	var tt termTestState
 	var td taskDetailsState
 	var rt recurringState
@@ -350,6 +356,15 @@ func Handle(rawConn net.Conn, cfg Config) {
 				return "There is no user database to keep preferences in."
 			}
 			mode, pf = modePreferences, preferencesState{}
+		case "tasklists":
+			if user == nil || cfg.Tasklists == nil {
+				return "Tasklists are not available."
+			}
+			lists, err := cfg.Tasklists.Lists(user.ID)
+			if err != nil {
+				return "Could not read your tasklists: " + err.Error()
+			}
+			mode, tl = modeTasklists, tasklistsState{original: lists, edited: slices.Clone(lists)}
 		case "termtest":
 			mode, tt = modeTermTest, termTestState{}
 		case "purpleair":
@@ -527,8 +542,11 @@ func Handle(rawConn net.Conn, cfg Config) {
 		case modeHelp:
 			screen, cursorRow, cursorCol = buildHelp(rows, cols, now, message)
 			redrawOnTimer = false
+		case modeEntry:
+			screen, cursorRow, cursorCol = buildEntry(rows, cols, now, lt)
+			redrawOnTimer = false
 		case modeAddTask:
-			screen, cursorRow, cursorCol = buildAddTask(rows, cols, now, tp.adder(taskBackend(cfg.tasksFor(user))), &at)
+			screen, cursorRow, cursorCol = buildAddTask(rows, cols, now, tp.adder(cfg.screenBackend(user)), &at)
 			redrawOnTimer = false
 		case modeMoveTask:
 			screen, cursorRow, cursorCol = buildMoveTask(rows, cols, now, &mv)
@@ -591,6 +609,9 @@ func Handle(rawConn net.Conn, cfg Config) {
 			prefs := prefsOf(cfg.Users, ownerOf(user))
 			place, imperial := placeOf(prefs), imperialFor(prefs)
 			screen, cursorRow, cursorCol = buildWeather(rows, cols, now, place, imperial, cfg.Weather.Snapshot(place, imperial), cfg.purpleAirFor(user))
+		case modeTasklists:
+			screen, cursorRow, cursorCol = tl.build(rows, cols, now)
+			redrawOnTimer = false
 		case modePreferences:
 			screen, cursorRow, cursorCol = buildPreferences(rows, cols, now, user.Name, prefsOf(cfg.Users, user.ID), &pf)
 			redrawOnTimer = false
@@ -730,7 +751,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 				}
 			}
 		case modeTasks:
-			backend := taskBackend(cfg.tasksFor(user))
+			backend := cfg.screenBackend(user)
 			own := tp.source(cfg.ownTasks(user))
 			switch tp.handleList(resp, allTasks, totalPages, own, logf) {
 			case taskListLeave:
@@ -749,6 +770,10 @@ func Handle(rawConn net.Conn, cfg Config) {
 			case taskListMove:
 				mode, mv = modeMoveTask, startMove(own, tp.moving)
 			case taskListDetails:
+				if inTasklist(tp.detailsOf) {
+					mode, lt = modeEntry, startEntry(*tp.detailsOf.Entry)
+					break
+				}
 				if r, ok := recurringOf(tp.detailsOf); ok {
 					mode, rt = modeRecurring, startRecurring(cfg.Recurring, user.ID, r.ID)
 					break
@@ -771,7 +796,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 				mode = modeBrowse
 			}
 		case modeTaskDetails:
-			if td.handle(resp, tp.source(cfg.ownTasks(user)), logf) {
+			if td.handle(resp, tp.source(cfg.ownTasks(user)), userNow().Location(), logf) {
 				mode = modeTasks
 			}
 		case modeRecurring:
@@ -783,7 +808,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 			case back:
 				mode, tp = modeTasks, tasksTP
 			case ok:
-				mode, tp = modeTasks, taskPageState{view: newListView(taskBackend(cfg.tasksFor(user)), d)}
+				mode, tp = modeTasks, taskPageState{view: newListView(cfg.screenBackend(user), d)}
 			}
 		case modeMoveTask:
 			if back, said, isError := mv.handle(resp, tp.source(cfg.ownTasks(user)), &tp, logf); back {
@@ -807,8 +832,18 @@ func Handle(rawConn net.Conn, cfg Config) {
 			if cl.handle(resp, cfg.Checklists) {
 				mode = modeDashboard
 			}
+		case modeEntry:
+			if resp.AID == go3270.AIDPF3 {
+				mode = modeTasks
+			} else if resp.AID == go3270.AIDEnter && lt.save(resp.Values, cfg.Tasklists, user.ID, logf) {
+				mode = modeTasks
+				if tp.view != nil {
+					tp.view.stale = true
+				}
+				tp.message, tp.isError = "Saved the task.", false
+			}
 		case modeAddTask:
-			if leave, added := at.handle(resp, tp.adder(taskBackend(cfg.tasksFor(user)))); leave {
+			if leave, added := at.handle(resp, tp.adder(cfg.screenBackend(user)), userNow().Location()); leave {
 				mode = modeTasks
 				if added != "" {
 					tp.message, tp.isError = added, false
@@ -826,7 +861,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 			case action == adminUsers && cfg.Users == nil:
 				message = "There is no user database."
 			case action == adminUsers:
-				mode, us = modeUsers, usersState{checklists: cfg.Checklists, timers: cfg.Timers, recurring: cfg.Recurring, trelloBaseURL: cfg.TrelloBaseURL}
+				mode, us = modeUsers, usersState{checklists: cfg.Checklists, timers: cfg.Timers, recurring: cfg.Recurring, tasklists: cfg.Tasklists, trelloBaseURL: cfg.TrelloBaseURL}
 			case action == adminGoogleClient && cfg.Users == nil:
 				message = "There is no user database to keep a Google client in."
 			case action == adminGoogleClient:
@@ -926,6 +961,10 @@ func Handle(rawConn net.Conn, cfg Config) {
 		case modeTermTest:
 			if tt.handle(resp) {
 				mode = settingsBack
+			}
+		case modeTasklists:
+			if tl.handle(resp, cfg.Tasklists, user.ID, logf) {
+				mode = modeSettings
 			}
 		case modePreferences:
 			var geo Geocoder // nil, not a nil *weather.Cache, for none
@@ -1054,6 +1093,7 @@ const (
 	modeHelp
 	modeAdmin
 	modeShutdownConfirm
+	modeEntry
 	modeAddTask
 	modeActivity
 	modeTerminateConfirm
@@ -1072,6 +1112,7 @@ const (
 	modeBrowse
 	modeSignup
 	modeTimer
+	modeTasklists
 	modePreferences
 	modeTermTest
 	modeTaskDetails
@@ -1282,17 +1323,21 @@ type view struct {
 	Agenda        agenda.Snapshot
 
 	// TasksEnabled is whether the user has Trello lists linked; without,
-	// there are no tasks, and nothing of Trello is shown.
+	// nothing of Trello is shown.
 	TasksEnabled bool
 
-	// Tasks are those the dashboard shows. TasksErr is why the last fetch
-	// of them failed, TasksFetched when they were last fetched (zero if
+	// Tasks are those the dashboard shows: the Trello tasks, then those on
+	// the user's tasklists. TasksErr is why the last fetch of the Trello
+	// ones failed, TasksFetched when they were last fetched (zero if
 	// never: with TasksErr, there are none), and TasksLoading whether the
 	// first fetch is still under way.
 	Tasks        []tasks.Task
 	TasksErr     error
 	TasksFetched time.Time
 	TasksLoading bool
+
+	// TasklistsErr is why the tasklists could not be read.
+	TasklistsErr error
 
 	Checklists    []checklist.Checklist
 	ChecklistsErr error
@@ -1361,6 +1406,9 @@ func gather(cfg Config, now time.Time, agendaCache *agenda.Cache, taskCache *tas
 		snap := taskCache.Snapshot()
 		v.TasksEnabled = true
 		v.Tasks, v.TasksErr, v.TasksFetched, v.TasksLoading = snap.Tasks, snap.Err, snap.Fetched.In(now.Location()), snap.Loading
+	}
+	if cfg.Tasklists != nil && owner != 0 {
+		v.Tasks, v.TasklistsErr = withEntries(cfg.Tasklists, owner, v.Tasks, now.Location())
 	}
 	return v
 }

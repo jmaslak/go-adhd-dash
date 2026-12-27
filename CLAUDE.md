@@ -59,7 +59,7 @@ file and checklist JSON are also moved from their old dotted names
 - The other `internal/` packages are the backends: `agenda` and `google`
   (calendars), `tasks` (Trello), `faketrello` (a stand-in for Trello's
   API, run by `cmd/fake-trello`), `busy`, `luxafor`, `streamdeck`, `db`
-  (SQLite), `checklist`, `recurring`, `timers`, `users`, `certs`
+  (SQLite), `checklist`, `recurring`, `tasklist`, `timers`, `users`, `certs`
   (TLS/ACME), `web`, `web3270`, `backup`, `audit`, `bigtext`,
   `weather` (Open-Meteo forecasts), `tcpconn` (dropping connections
   whose client vanished).

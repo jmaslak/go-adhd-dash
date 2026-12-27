@@ -127,6 +127,9 @@ type trelloItem struct {
 	IDList string  `json:"idList"`
 	Pos    float64 `json:"pos"`
 	Closed bool    `json:"closed"`
+
+	Due         time.Time `json:"due"` // zero for none, which is null
+	DueComplete bool      `json:"dueComplete"`
 }
 
 // do makes one request, with query and the credentials, decoding the JSON
@@ -176,7 +179,7 @@ func (c *trelloClient) get(ctx context.Context, path, fields string) ([]trelloIt
 func fetchTasks(ctx context.Context, c *trelloClient, lists []Destination) ([]Task, error) {
 	var out []Task
 	for _, d := range lists {
-		cards, err := c.get(ctx, "1/lists/"+url.PathEscape(d.ListID)+"/cards", "name,pos")
+		cards, err := c.get(ctx, "1/lists/"+url.PathEscape(d.ListID)+"/cards", "name,pos,due,dueComplete")
 		if err != nil {
 			return nil, fmt.Errorf("the list %s: %w", d, err)
 		}
@@ -190,18 +193,25 @@ func fetchTasks(ctx context.Context, c *trelloClient, lists []Destination) ([]Ta
 			return 0
 		})
 		for _, card := range cards {
-			out = append(out, Task{Title: card.Name, Tags: d.tags(), CardID: card.ID, Dest: d, Pos: card.Pos})
+			t := Task{Title: card.Name, Tags: d.tags(), CardID: card.ID, Dest: d, Pos: card.Pos}
+			if !card.DueComplete {
+				t.Due = card.Due
+			}
+			out = append(out, t)
 		}
 	}
 	renumber(out)
 	return out, nil
 }
 
-// createCard adds a card named name at the bottom of list listID, returning
-// its ID.
-func (c *trelloClient) createCard(ctx context.Context, listID, name string) (string, error) {
+// createCard adds a card named name, due at due unless that is zero, at the
+// bottom of list listID, returning its ID.
+func (c *trelloClient) createCard(ctx context.Context, listID, name string, due time.Time) (string, error) {
 	var card trelloItem
 	query := url.Values{"idList": {listID}, "name": {name}, "pos": {"bottom"}}
+	if !due.IsZero() {
+		query.Set("due", due.UTC().Format(time.RFC3339))
+	}
 	if err := c.do(ctx, http.MethodPost, "1/cards", query, &card); err != nil {
 		return "", err
 	}
@@ -235,6 +245,25 @@ func (c *trelloClient) renameCard(ctx context.Context, cardID, name string) erro
 	}
 	if card.Name != name {
 		return fmt.Errorf("trello: %s: the card was not renamed", path)
+	}
+	return nil
+}
+
+// setCardDue makes a card due at due, not yet complete, or with due zero,
+// takes its due date off, which an empty one does.
+func (c *trelloClient) setCardDue(ctx context.Context, cardID string, due time.Time) error {
+	var card trelloItem
+	query := url.Values{"due": {""}, "fields": {"due"}}
+	if !due.IsZero() {
+		query.Set("due", due.UTC().Format(time.RFC3339))
+		query.Set("dueComplete", "false")
+	}
+	path := "1/cards/" + url.PathEscape(cardID)
+	if err := c.do(ctx, http.MethodPut, path, query, &card); err != nil {
+		return err
+	}
+	if !card.Due.Equal(due) {
+		return fmt.Errorf("trello: %s: the due date was not changed", path)
 	}
 	return nil
 }

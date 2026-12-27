@@ -116,7 +116,7 @@ func TestListView(t *testing.T) {
 	if ds, _ := a.Destinations(); len(ds) != 1 || ds[0] != someday {
 		t.Errorf("add destinations %+v", ds)
 	}
-	if n, err := a.Add(ctx, "new idea", someday); err != nil || n != 26 || fmt.Sprint(backend.added) != "[l4:new idea]" {
+	if n, err := a.Add(ctx, "new idea", time.Time{}, someday); err != nil || n != 26 || fmt.Sprint(backend.added) != "[l4:new idea]" {
 		t.Errorf("added as %d, %v, %v", n, err, backend.added)
 	}
 
@@ -163,7 +163,7 @@ func TestTaskScreenOfAList(t *testing.T) {
 	}
 	d := startDetails(backend, all[1])
 	buildTaskDetails(24, 80, now, &d)
-	d.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{detailsTitleField: "idea two"}}, tp.source(backend), noLog)
+	d.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{detailsTitleField: "idea two"}}, tp.source(backend), time.UTC, noLog)
 	if fmt.Sprint(backend.renamed) != "[2>idea two]" {
 		t.Errorf("renamed %v", backend.renamed)
 	}

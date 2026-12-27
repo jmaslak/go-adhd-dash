@@ -13,6 +13,7 @@ import (
 	"github.com/racingmars/go3270"
 
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
@@ -275,8 +276,8 @@ func TestUsersRestricted(t *testing.T) {
 	}
 }
 
-// TestUsersRemoveWithCalendar checks that a user's checklists and Google
-// calendar go with them: their link with their entry, and their
+// TestUsersRemoveWithCalendar checks that a user's checklists, tasklists and
+// Google calendar go with them: their link with their entry, and their
 // authorization at Google.
 func TestUsersRemoveWithCalendar(t *testing.T) {
 	fake := newFakeGoogle(t)
@@ -290,6 +291,12 @@ func TestUsersRemoveWithCalendar(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+	r.u.tasklists = &tasklist.Store{Dir: t.TempDir()}
+	for owner := 1; owner <= 2; owner++ {
+		if err := r.u.tasklists.Save(owner, tasklist.Entry{Title: "Call"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := r.store.Update(func(list *[]users.User, nextID func() int) error {
 		*list = append(*list, users.User{ID: nextID(), Name: "joelle",
@@ -305,11 +312,16 @@ func TestUsersRemoveWithCalendar(t *testing.T) {
 		t.Errorf("confirmation does not say the checklists and calendar go too:\n%s", text)
 	}
 	r.key(go3270.AIDPF4, nil)
-	if list := r.list(); len(list) != 1 || r.u.isError || r.u.message != "Removed 1 user. Removed 2 checklists." {
+	if list := r.list(); len(list) != 1 || r.u.isError || r.u.message != "Removed 1 user. Removed 2 checklists. Removed 1 tasklist task." {
 		t.Fatalf("after removing: %+v, message %q", list, r.u.message)
 	}
 	if lists, _ := r.u.checklists.Load(); len(lists) != 1 || lists[0].Name != "admin's" {
 		t.Errorf("checklists left: %+v; want only admin's", lists)
+	}
+	for owner, want := range map[int]int{1: 1, 2: 0} {
+		if _, entries, err := r.u.tasklists.Load(owner); err != nil || len(entries) != want {
+			t.Errorf("user %d has %v, %v; want %d tasks", owner, entries, err, want)
+		}
 	}
 	fake.mu.Lock()
 	revoked := fake.revoked

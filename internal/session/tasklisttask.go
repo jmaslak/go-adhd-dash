@@ -1,0 +1,205 @@
+// Copyright (C) 2026 Joelle Maslak
+// All Rights Reserved - See License
+
+package session
+
+import (
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/racingmars/go3270"
+
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
+	"github.com/jmaslak/go-adhd-dash/internal/tasks"
+	"github.com/jmaslak/go-adhd-dash/internal/users"
+)
+
+// tasklistCard starts a tasklist's task's card ID, its entry's ID after it.
+const tasklistCard = "tasklist:"
+
+// tasklistDashTag is where a task's tags go, in the dashboard's task list,
+// for why the tasklists could not be read.
+const tasklistDashTag = "[tasklist]"
+
+// inTasklist reports whether t is a tasklist's task, not a card.
+func inTasklist(t tasks.Task) bool { return t.Entry != nil }
+
+// withEntries is cards, then the tasks on those of owner's tasklists that
+// are shown.
+func withEntries(s *tasklist.Store, owner int, cards []tasks.Task, loc *time.Location) ([]tasks.Task, error) {
+	lists, entries, err := s.Load(owner)
+	return appendEntries(cards, slices.DeleteFunc(lists, func(l tasklist.List) bool { return !l.Shown }), entries, loc), err
+}
+
+// appendEntries is cards, then those of entries on lists, numbered on from
+// them, each with its list's tag, if it has one, and its due date in
+// loc. The cards
+// are clipped, so that sessions sharing them never append over each other.
+func appendEntries(cards []tasks.Task, lists []tasklist.List, entries []tasklist.Entry, loc *time.Location) []tasks.Task {
+	out := slices.Clip(cards)
+	for i, e := range entries {
+		j := slices.IndexFunc(lists, func(l tasklist.List) bool { return l.Name == e.List })
+		if j < 0 {
+			continue
+		}
+		d := tasklistDest(lists[j])
+		var tags []string
+		if d.Tag != "" {
+			tags = append(tags, d.Tag)
+		}
+		// One that is no date, as if typed into the file, is none.
+		due, _ := parseDue(e.Due, time.Time{}, loc)
+		out = append(out, tasks.Task{Number: len(out) + 1, Title: e.Title, Dest: d, Tags: tags, Due: due, Entry: &entries[i], CardID: tasklistCard + strconv.Itoa(e.ID)})
+	}
+	return out
+}
+
+// Layout of the screen for a task on a tasklist (PF1 on the task screen):
+// the tasklist it is on, then its title and due date, to type over.
+const (
+	teListRow    = 1
+	teTitleRow   = 3
+	teDueRow     = 4
+	teTitleLabel = "Title ===>"
+	teTitleField = "title"
+	teDueField   = "due"
+
+	tePrompt = "Type over the title or due date, then press Enter to save."
+)
+
+// entryState is one session's screen for a task on a tasklist.
+type entryState struct {
+	// entry is the task, with its title and due date as last typed; was is
+	// it before.
+	entry, was tasklist.Entry
+
+	message string // why it was not saved
+
+	// cursorOnDue puts the cursor on the due date, which is what the
+	// message is about.
+	cursorOnDue bool
+}
+
+// startEntry begins editing e.
+func startEntry(e tasklist.Entry) entryState { return entryState{entry: e, was: e} }
+
+// buildEntry renders the screen, and where the cursor goes: the title,
+// unless the due date is what needs fixing.
+func buildEntry(rows, cols int, now time.Time, l entryState) (go3270.Screen, int, int) {
+	screen := titleFields(cols, "TASKLIST TASK", now)
+	screen = append(screen, placeLine(teListRow, cols, line{{Content: tasklistBoardName + " / " + l.entry.List, Color: go3270.Turquoise}})...)
+	titleCol := len(teTitleLabel) + 1
+	screen = append(screen,
+		go3270.Field{Row: teTitleRow, Col: 0, Color: go3270.Turquoise, Content: teTitleLabel},
+		go3270.Field{
+			Row: teTitleRow, Col: titleCol, Write: true, Name: teTitleField, Content: cutRunes(l.entry.Title, cols-titleCol-2),
+			Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore,
+		},
+		// Ends the title field at the edge of the screen.
+		go3270.Field{Row: teTitleRow, Col: cols - 1},
+	)
+	dueCol := len(dueLabel) + 1
+	screen = append(screen, dueInput(teDueRow, cols, teDueField, l.entry.Due, dueHint)...)
+	screen = appendMessageRows(screen, rows, cols, l.message, l.message != "", tePrompt, "PF3=Cancel Enter=Save")
+	if l.cursorOnDue {
+		return screen, teDueRow, dueCol + 1
+	}
+	return screen, teTitleRow, titleCol + 1
+}
+
+// save saves the title and due date typed in store, reporting whether it was, and if
+// not, leaving why in l.message.
+func (l *entryState) save(values map[string]string, store *tasklist.Store, owner int, logf func(string, ...any)) bool {
+	l.message, l.cursorOnDue = "", false
+	if v, ok := values[teDueField]; ok {
+		l.entry.Due = strings.TrimSpace(v)
+	}
+	if v, ok := values[teTitleField]; ok {
+		l.entry.Title = strings.TrimSpace(v)
+	}
+	if l.entry.Title == "" {
+		l.message = "Type the task's title."
+		return false
+	}
+	if _, err := parseDue(l.entry.Due, time.Time{}, time.UTC); err != nil {
+		l.message, l.cursorOnDue = upperFirst(err.Error())+".", true
+		return false
+	}
+	if err := store.Save(owner, l.entry); err != nil {
+		logf("changing task %q: %v", l.was.Title, err)
+		l.message = "Could not save: " + err.Error() + "."
+		return false
+	}
+	if l.entry.Title != l.was.Title {
+		logf("renamed task %q to %q", l.was.Title, l.entry.Title)
+	}
+	if l.entry.Due != l.was.Due {
+		logDue(logf, l.entry.Title, l.entry.Due)
+	}
+	return true
+}
+
+// The tasklists are offered as the lists of a board of their own, named
+// tasklistBoardName. Trello's IDs are hexadecimal, so its board's ID,
+// tasklistBoard, is never one of them.
+const (
+	tasklistBoard     = "tasklist"
+	tasklistBoardName = "Tasklist"
+)
+
+// tasklistDest is l as a list to add tasks to. As a Trello list has, it has
+// its tag only if its tasks are shown.
+func tasklistDest(l tasklist.List) tasks.Destination {
+	d := tasks.Destination{BoardID: tasklistBoard, Board: tasklistBoardName, ListID: tasklistCard + l.Name, List: l.Name}
+	if l.Shown {
+		d.Tag = l.Tag
+	}
+	return d
+}
+
+// screenBackend is what the task screens add, look up and list u's tasks
+// through: their own tasks, or without tasklists, only their Trello; nil
+// for a user with neither.
+func (cfg Config) screenBackend(u *users.User) TaskBackend {
+	if cfg.Tasklists != nil && u != nil {
+		return cfg.ownTasks(u)
+	}
+	return taskBackend(cfg.tasksFor(u))
+}
+
+// Cards are the tasks on d, a Trello list or a tasklist, shown or not.
+func (u userTasks) Cards(ctx context.Context, d tasks.Destination) ([]tasks.Task, error) {
+	if d.BoardID != tasklistBoard {
+		if u.trello == nil {
+			return nil, errNoTrello
+		}
+		cards, err := u.trello.Cards(ctx, d)
+		return withDueTags(cards, u.now()), err
+	}
+	now := u.now()
+	lists, entries, err := u.tasklists.Load(u.owner)
+	return withDueTags(appendEntries(nil, slices.DeleteFunc(lists, func(l tasklist.List) bool { return l.Name != d.List }), entries, now.Location()), now), err
+}
+
+// Details are a Trello card's details; a task on a tasklist has none.
+func (u userTasks) Details(ctx context.Context, id string) (tasks.Details, error) {
+	if u.trello == nil || strings.HasPrefix(id, tasklistCard) {
+		return tasks.Details{}, errNoTrello
+	}
+	return u.trello.Details(ctx, id)
+}
+
+// Add adds a task at the bottom of d, a Trello list or a tasklist. For a
+// tasklist, the number returned is 0.
+func (u userTasks) Add(ctx context.Context, title string, due time.Time, d tasks.Destination) (int, error) {
+	if d.BoardID == tasklistBoard {
+		return 0, u.tasklists.Save(u.owner, tasklist.Entry{Title: title, Due: dueField(due, due.Location()), List: d.List})
+	}
+	if u.trello == nil {
+		return 0, errNoTrello
+	}
+	return u.trello.Add(ctx, title, due, d)
+}

@@ -32,6 +32,7 @@ var settingsOptions = []struct{ number, what, command string }{
 	{"4", "Preferences: time zone, clocks, weather, flashing", "preferences"},
 	{"5", "Terminal test: colors, highlighting, characters, keys", "termtest"},
 	{"6", "PurpleAir: your own sensor, for the air quality now", "purpleair"},
+	{"7", "Tasklists: add, rename, tag, choose which to show", "tasklists"},
 }
 
 // settingsStatus is how each of the user with id's settings stands, by

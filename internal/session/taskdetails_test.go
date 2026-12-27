@@ -74,7 +74,7 @@ func TestTaskDetailsScreen(t *testing.T) {
 	text := strings.Join(rows, "\n")
 	for _, want := range []string{
 		"TASK DETAILS", "Renew the passport", "On Home / Errands [home]",
-		"Due " + now.Add(-time.Hour).Format("Mon Jan 2 15:04") + " (overdue)", "Labels: urgent, blue",
+		now.Add(-time.Hour).Format("2006-01-02 Mon Jan 2 15:04") + " (overdue)", "Labels: urgent, blue",
 		"Notes", "  Bring the old one, two photos and the form.", "  The office is on 5th street,",
 		"Checklist: Before (1 of 2 done)", "  [X] photos", "  [ ] fill in the form",
 		"Checklist: After (0 of 1 done)", "  [ ] file the receipt",
@@ -89,10 +89,11 @@ func TestTaskDetailsScreen(t *testing.T) {
 			t.Errorf("row too long: %q", row)
 		}
 	}
-	// The title is the one input field, and the cursor is in it.
+	// The title and due date are the input fields, and the cursor is in
+	// the title.
 	for _, f := range s {
-		if f.Write && (f.Name != detailsTitleField || f.Content != "Renew the passport") {
-			t.Errorf("an input field not the title: %+v", f)
+		if f.Write && (f.Name != detailsTitleField || f.Content != "Renew the passport") && (f.Name != detailsDueField || f.Content != now.Add(-time.Hour).Format(time.DateOnly)) {
+			t.Errorf("an input field not the title or due date: %+v", f)
 		}
 	}
 	if cursorRow != detailsFirstRow || cursorCol != 1 {
@@ -103,7 +104,7 @@ func TestTaskDetailsScreen(t *testing.T) {
 	if !strings.Contains(text, "Page 1 of 2") {
 		t.Fatalf("one page only:\n%s", text)
 	}
-	d.handle(go3270.Response{AID: go3270.AIDPF8}, src, noLog)
+	d.handle(go3270.Response{AID: go3270.AIDPF8}, src, time.UTC, noLog)
 	s, _, _ = buildTaskDetails(24, 80, now, &d)
 	page2 := strings.Join(screenText(t, s, 24, 80), "\n")
 	for _, f := range s {
@@ -114,11 +115,11 @@ func TestTaskDetailsScreen(t *testing.T) {
 	if !strings.Contains(text+page2, "Comments, newest first") || !strings.Contains(page2, "Joelle M, ") || !strings.Contains(page2, "    Office opens at nine.") || !strings.Contains(page2, "Page 2 of 2") {
 		t.Errorf("pages:\n%s\n%s", text, page2)
 	}
-	d.handle(go3270.Response{AID: go3270.AIDPF8}, src, noLog) // no further
-	if d.handle(go3270.Response{AID: go3270.AIDPF7}, src, noLog); d.page != 0 {
+	d.handle(go3270.Response{AID: go3270.AIDPF8}, src, time.UTC, noLog) // no further
+	if d.handle(go3270.Response{AID: go3270.AIDPF7}, src, time.UTC, noLog); d.page != 0 {
 		buildTaskDetails(24, 80, now, &d)
 	}
-	if !d.handle(go3270.Response{AID: go3270.AIDPF3}, src, noLog) || d.handle(go3270.Response{AID: go3270.AIDEnter}, src, noLog) {
+	if !d.handle(go3270.Response{AID: go3270.AIDPF3}, src, time.UTC, noLog) || d.handle(go3270.Response{AID: go3270.AIDEnter}, src, time.UTC, noLog) {
 		t.Error("PF3 does not go back, or Enter does")
 	}
 
@@ -127,7 +128,7 @@ func TestTaskDetailsScreen(t *testing.T) {
 	d = startDetails(src, task)
 	s, _, _ = buildTaskDetails(24, 80, now, &d)
 	text = strings.Join(screenText(t, s, 24, 80), "\n")
-	if !strings.Contains(text, "No notes.") || !strings.Contains(text, "(complete)") || strings.Contains(text, "overdue") || strings.Contains(text, "Checklist") || strings.Contains(text, "Comments") || !strings.Contains(text, "press Enter to rename") {
+	if !strings.Contains(text, "No notes.") || !strings.Contains(text, "(complete)") || strings.Contains(text, "overdue") || strings.Contains(text, "Checklist") || strings.Contains(text, "Comments") || !strings.Contains(text, "then press Enter to save") {
 		t.Errorf("bare details:\n%s", text)
 	}
 
@@ -147,7 +148,7 @@ func TestTaskDetailsRename(t *testing.T) {
 	d := startDetails(src, task)
 	key := func(aid go3270.AID, title string) bool {
 		buildTaskDetails(24, 80, now, &d)
-		return d.handle(go3270.Response{AID: aid, Values: map[string]string{detailsTitleField: title}}, src, noLog)
+		return d.handle(go3270.Response{AID: aid, Values: map[string]string{detailsTitleField: title}}, src, time.UTC, noLog)
 	}
 	text := func() string {
 		s, _, _ := buildTaskDetails(24, 80, now, &d)
@@ -228,10 +229,10 @@ func TestTaskDetailsRename(t *testing.T) {
 		t.Fatalf("PF8 with a title typed: page %d, typed %v", d.page, d.typed)
 	}
 	buildTaskDetails(24, 80, now, &d)
-	if d.handle(go3270.Response{AID: go3270.AIDPF3}, src, noLog) || !d.leaveArmed {
+	if d.handle(go3270.Response{AID: go3270.AIDPF3}, src, time.UTC, noLog) || !d.leaveArmed {
 		t.Errorf("PF3 from page 2 with a title typed did not warn")
 	}
-	d.handle(go3270.Response{AID: go3270.AIDPF7}, src, noLog)
+	d.handle(go3270.Response{AID: go3270.AIDPF7}, src, time.UTC, noLog)
 	if txt := text(); !strings.Contains(txt, " fourth task") {
 		t.Errorf("not still typed on page 1:\n%s", txt)
 	}
@@ -239,7 +240,7 @@ func TestTaskDetailsRename(t *testing.T) {
 	// Nothing to rename through.
 	d = startDetails(src, task)
 	buildTaskDetails(24, 80, now, &d)
-	d.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{detailsTitleField: "x"}}, nil, noLog)
+	d.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{detailsTitleField: "x"}}, nil, time.UTC, noLog)
 	if !strings.Contains(d.message, "not available") {
 		t.Errorf("nil source: %q", d.message)
 	}
