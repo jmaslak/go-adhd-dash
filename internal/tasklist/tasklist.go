@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Inbox is the tasklist every user starts with.
@@ -31,6 +32,9 @@ type Entry struct {
 
 	Title string `json:"title"`
 
+	// Notes are its notes, of any number of lines; "" for none.
+	Notes string `json:"notes,omitempty"`
+
 	// Due is the day it is due, yyyy-mm-dd; "" for no due date.
 	Due string `json:"due,omitempty"`
 
@@ -38,6 +42,34 @@ type Entry struct {
 	// the day ReturnOn, yyyy-mm-dd; both "" for none.
 	ReturnTo string `json:"return_to,omitempty"`
 	ReturnOn string `json:"return_on,omitempty"`
+
+	// ReturnTrello is the Trello list it goes back to then instead; nil for
+	// none. No more than one of it and ReturnTo is set.
+	ReturnTrello *TrelloList `json:"return_trello,omitempty"`
+
+	// Card is the ID of the Trello card it was moved from, archived since,
+	// which is used again if it is moved to Trello; "" for none.
+	Card string `json:"card,omitempty"`
+
+	// CardNotes is set if Notes began as the card's. One moved here before
+	// tasks had notes left them on the card.
+	CardNotes bool `json:"card_notes,omitempty"`
+}
+
+// MaxNotes is the most characters notes may have, which is Trello's limit.
+const MaxNotes = 16384
+
+// ErrNotesChanged reports notes not saved because they are no longer what
+// they were when their editing began.
+var ErrNotesChanged = errors.New("the notes have been changed since")
+
+// TrelloList is a Trello list, by the IDs that find it and the names to
+// show.
+type TrelloList struct {
+	BoardID string `json:"board_id"`
+	Board   string `json:"board"`
+	ListID  string `json:"list_id"`
+	List    string `json:"list"`
 }
 
 // List is one tasklist.
@@ -237,17 +269,36 @@ func (f *file) index(id int) (int, error) {
 	return i, nil
 }
 
+// Get returns the entry with ID id, as it is now.
+func (s *Store) Get(owner, id int) (Entry, error) {
+	f, err := s.read(owner)
+	if err != nil {
+		return Entry{}, err
+	}
+	i, err := f.index(id)
+	if err != nil {
+		return Entry{}, err
+	}
+	return f.Entries[i], nil
+}
+
 // Save adds e at the end of its list if its ID is zero, else changes the
 // title and due date of the entry with its ID.
 func (s *Store) Save(owner int, e Entry) error {
+	_, err := s.Put(owner, e)
+	return err
+}
+
+// Put does as Save does, returning the entry's ID.
+func (s *Store) Put(owner int, e Entry) (int, error) {
 	e.Title = strings.TrimSpace(e.Title)
 	if e.Title == "" {
-		return errors.New("type a title")
+		return 0, errors.New("type a title")
 	}
 	if _, err := time.Parse(time.DateOnly, e.Due); e.Due != "" && err != nil {
-		return fmt.Errorf("%q is not a date, yyyy-mm-dd", e.Due)
+		return 0, fmt.Errorf("%q is not a date, yyyy-mm-dd", e.Due)
 	}
-	return s.update(owner, func(f *file) error {
+	err := s.update(owner, func(f *file) error {
 		if e.ID != 0 {
 			i, err := f.index(e.ID)
 			if err != nil {
@@ -266,6 +317,26 @@ func (s *Store) Save(owner int, e Entry) error {
 		f.LastID++
 		e.ID = f.LastID
 		f.Entries = append(f.Entries, e)
+		return nil
+	})
+	return e.ID, err
+}
+
+// SetNotes changes the notes of the entry with ID id, if they are still
+// was, or whatever they are if was is nil.
+func (s *Store) SetNotes(owner, id int, was *string, notes string) error {
+	if n := utf8.RuneCountInString(notes); n > MaxNotes {
+		return fmt.Errorf("notes can be at most %d characters", MaxNotes)
+	}
+	return s.update(owner, func(f *file) error {
+		i, err := f.index(id)
+		if err != nil {
+			return err
+		}
+		if was != nil && f.Entries[i].Notes != *was {
+			return ErrNotesChanged
+		}
+		f.Entries[i].Notes = notes
 		return nil
 	})
 }
@@ -302,13 +373,14 @@ func (s *Store) CancelReturn(owner, id int) error {
 		if err != nil {
 			return err
 		}
-		f.Entries[i].ReturnTo, f.Entries[i].ReturnOn = "", ""
+		f.Entries[i].ReturnTo, f.Entries[i].ReturnOn, f.Entries[i].ReturnTrello = "", "", nil
 		return nil
 	})
 }
 
 // ReturnDue moves each of owner's entries due to go back by today,
-// yyyy-mm-dd, to the end of the list it goes back to, returning them.
+// yyyy-mm-dd, to the end of the tasklist it goes back to, returning them.
+// Those going back to Trello are left for the caller.
 func (s *Store) ReturnDue(owner int, today string) ([]Entry, error) {
 	due := func(e Entry) bool { return e.ReturnTo != "" && e.ReturnOn <= today }
 	// Most often there are none, and nothing to write.
@@ -348,9 +420,13 @@ func (f *file) move(id int, list string, before int, until string) error {
 	}
 	e := f.Entries[i]
 	if list != e.List {
-		home := cmp.Or(e.ReturnTo, e.List)
-		e.ReturnTo, e.ReturnOn = "", ""
-		if until != "" && home != list {
+		home, card := cmp.Or(e.ReturnTo, e.List), e.ReturnTrello
+		e.ReturnTo, e.ReturnOn, e.ReturnTrello = "", "", nil
+		switch {
+		case until == "":
+		case card != nil:
+			e.ReturnTrello, e.ReturnOn = card, until
+		case home != list:
 			e.ReturnTo, e.ReturnOn = home, until
 		}
 	}

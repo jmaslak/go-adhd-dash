@@ -107,7 +107,7 @@ var errNoTrello = errors.New("no Trello lists are linked; link them in SETTINGS"
 // their recurring tasks (store, nil for none), which are archived by
 // marking them done.
 type userTasks struct {
-	trello    TaskBackend
+	trello    CardBackend
 	tasklists *tasklist.Store
 	store     *recurring.Store
 	returns   *returns.Store // where cards go back to at midnight; nil for none
@@ -206,19 +206,32 @@ func (u userTasks) SetDue(ctx context.Context, t tasks.Task, due time.Time) erro
 	return u.trello.SetDue(ctx, t, due)
 }
 
-// Move moves t to d: from a Trello list to another, or from a tasklist to
-// another. If d is temporary, it goes back at midnight.
-func (u userTasks) Move(ctx context.Context, t tasks.Task, d tasks.Destination) error {
+// SetNotes changes t's notes, wherever it is kept.
+func (u userTasks) SetNotes(ctx context.Context, t tasks.Task, was *string, notes string) error {
 	switch {
 	case inTasklist(t):
-		if d.BoardID != tasklistBoard {
-			return errors.New("choose a tasklist")
-		}
-		return u.tasklists.Move(u.owner, t.Entry.ID, d.List, 0, u.tomorrow())
-	case d.BoardID == tasklistBoard:
-		return errors.New("choose a Trello list")
+		return u.tasklists.SetNotes(u.owner, t.Entry.ID, was, notes)
+	case isRecurring(t):
+		return errors.New("a recurring task has no notes")
+	case u.trello == nil:
+		return errNoTrello
+	}
+	return u.trello.SetNotes(ctx, t, was, notes)
+}
+
+// Move moves t to d, a Trello list or a tasklist, whichever t is on. If d is
+// temporary, it goes back at midnight.
+func (u userTasks) Move(ctx context.Context, t tasks.Task, d tasks.Destination) error {
+	toTasklist := d.BoardID == tasklistBoard
+	switch {
 	case isRecurring(t):
 		return errors.New("a recurring task cannot be moved")
+	case inTasklist(t) && toTasklist:
+		return u.tasklists.Move(u.owner, t.Entry.ID, d.List, 0, u.tomorrow())
+	case toTasklist:
+		return u.moveToTasklist(ctx, t, d)
+	case inTasklist(t):
+		return u.moveToTrello(ctx, t, d)
 	}
 	return u.moveCard(ctx, t, d)
 }
@@ -257,7 +270,7 @@ func (u userTasks) Boards(ctx context.Context) ([]tasks.Board, error) {
 	if listsErr != nil {
 		return boards, cmp.Or(err, listsErr)
 	}
-	b := tasks.Board{ID: tasklistBoard, Name: tasklistBoardName}
+	b := tasks.Board{ID: tasklistBoard}
 	for _, l := range lists {
 		b.Lists = append(b.Lists, tasks.List{ID: tasklistDest(l).ListID, Name: l.Name, Temporary: l.Temporary})
 	}

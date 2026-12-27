@@ -56,6 +56,19 @@ func (f *fakeTasks) Details(_ context.Context, cardID string) (tasks.Details, er
 	return f.details, nil
 }
 
+// Find finds every card where it is said to be.
+func (f *fakeTasks) Find(_ context.Context, cardID, _ string) (tasks.Task, string, error) {
+	return tasks.Task{CardID: cardID}, "", nil
+}
+
+func (f *fakeTasks) SetNotes(context.Context, tasks.Task, *string, string) error { return nil }
+
+func (f *fakeTasks) Shelve(context.Context, tasks.Task) error { return nil }
+
+func (f *fakeTasks) Place(_ context.Context, cardID, _ string, _ *string, _ time.Time, _ tasks.Destination) (string, error) {
+	return cardID, nil
+}
+
 func (f *fakeTasks) Archive(_ context.Context, t tasks.Task) error {
 	if t.Number == f.failOn {
 		return errors.New("Trello said no")

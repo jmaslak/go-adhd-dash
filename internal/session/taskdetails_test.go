@@ -78,7 +78,7 @@ func TestTaskDetailsScreen(t *testing.T) {
 		"Notes", "  Bring the old one, two photos and the form.", "  The office is on 5th street,",
 		"Checklist: Before (1 of 2 done)", "  [X] photos", "  [ ] fill in the form",
 		"Checklist: After (0 of 1 done)", "  [ ] file the receipt",
-		"PF3=Back Enter=Save PF7=Up PF8=Down",
+		"PF3=Back Enter=Save PF4=Notes PF7=Up PF8=Down",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("details lack %q:\n%s", want, text)

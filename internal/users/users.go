@@ -62,6 +62,10 @@ type User struct {
 	// shown as now's; nil for none.
 	PurpleAir *PurpleAir `json:"purpleair,omitempty"`
 
+	// APIKeyHash is the hash of the key another program reads the user's
+	// tasks with (see SetAPIKey); "" for none.
+	APIKeyHash string `json:"api_key_hash,omitempty"`
+
 	// Preferences are how the user likes the screens to behave.
 	Preferences Preferences `json:"preferences,omitzero"`
 }

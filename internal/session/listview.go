@@ -23,6 +23,24 @@ type TaskBackend interface {
 	TaskDetailer
 }
 
+// CardBackend is a TaskBackend that can also take a card away to a tasklist
+// and put it back. *tasks.Cache is the real one.
+type CardBackend interface {
+	TaskBackend
+
+	// Find is the card with ID cardID, or why it is not open on the list
+	// with ID from.
+	Find(ctx context.Context, cardID, from string) (t tasks.Task, why string, err error)
+
+	// Shelve archives t's card, its task not being finished.
+	Shelve(ctx context.Context, t tasks.Task) error
+
+	// Place puts a task at the bottom of d's list, as the card with ID
+	// cardID, shelved before, or a new one, returning the card's ID. With
+	// notes nil, the card's are left alone.
+	Place(ctx context.Context, cardID, title string, notes *string, due time.Time, d tasks.Destination) (string, error)
+}
+
 // listViewTTL is how long a list's cards are shown before they are read
 // again; any change made to them reads them again at once.
 const listViewTTL = time.Minute
@@ -85,6 +103,10 @@ func (v *listView) Rename(ctx context.Context, t tasks.Task, title string) error
 
 func (v *listView) SetDue(ctx context.Context, t tasks.Task, due time.Time) error {
 	return v.changed(v.backend.SetDue(ctx, t, due))
+}
+
+func (v *listView) SetNotes(ctx context.Context, t tasks.Task, was *string, notes string) error {
+	return v.changed(v.backend.SetNotes(ctx, t, was, notes))
 }
 
 func (v *listView) Reposition(ctx context.Context, t tasks.Task, pos string) error {

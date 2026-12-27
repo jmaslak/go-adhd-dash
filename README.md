@@ -239,7 +239,7 @@ password, `2` connects their Google calendar and chooses its calendars
 (showing, e.g., "connected, 2 calendars shown"), `3` links Trello and
 chooses their task lists, `4` sets their general preferences, `5` tests the
 terminal, `6` sets their own PurpleAir sensor (showing "sensor 12345"),
-and `7` sets up their tasklists.
+`7` sets up their tasklists, and `8` makes an API key (see [API](#api)).
 Each of those comes back to the settings screen, saying what was
 done.
 
@@ -274,19 +274,21 @@ where the cursor was. `PA1`-`PA3` and `Clear` send neither what was typed
 nor the cursor, and the screen says so. `PF3` goes back.
 
 The tasklists screen is for the user's own lists of one-time tasks, kept by
-the server rather than in Trello. Each user starts with one, `Inbox`. Type a
-name on a blank row to add a tasklist, or over a name to rename it, its
-tasks staying on it. Clear a name to remove a tasklist; its tasks must be
-moved or completed first, and one tasklist must be left. Each has an `X`,
-which shows its tasks on the task screen and the dashboard, and a tag, up to
-10 characters (no spaces, commas or brackets), for its tasks to be shown
-with, as `[tag] title`; a tasklist with none shows its tasks' titles alone.
-One without the `X` can still be seen with `PF9` on the task screen, and
-have tasks added from there or moved to it. A `T` makes the list temporary:
-tasks moved to it go back at midnight to the lists they came from. Names are
-green when shown, turquoise when not, and blank rows are red. `PF7` and
-`PF8` page, `Enter` saves every page, and `PF3` goes back; with edits not
-saved it warns first, and `PF3` again goes back without saving.
+the server rather than in Trello. Each user starts with one, `Inbox`. They
+are listed in alphabetical order; one added or renamed takes its place when
+saved. The order they are in on other screens is not changed. Type a name on
+a blank row to add a tasklist, or over a name to rename it, its tasks
+staying on it. Clear a name to remove a tasklist; its tasks must be moved or
+completed first, and one tasklist must be left. Each has an `X`, which shows
+its tasks on the task screen and the dashboard, and a tag, up to 10
+characters (no spaces, commas or brackets), for its tasks to be shown with,
+as `[tag] title`; a tasklist with none shows its tasks' titles alone. One
+without the `X` can still be seen with `PF9` on the task screen, and have
+tasks added from there or moved to it. A `T` makes the list temporary: tasks
+moved to it go back at midnight to the lists they came from. Names are green
+when shown, turquoise when not, and blank rows are red. `PF7` and `PF8`
+page, `Enter` saves every page, and `PF3` goes back; with edits not saved it
+warns first, and `PF3` again goes back without saving.
 
 On the main preferences screen, `Avoid flashing` is `Y` or `N`
 (blank is `N`). With `Y`, nothing flashes: the timer shows `DONE`
@@ -567,8 +569,8 @@ and the confirmation lists them all.
   tasklist, its title and due date, to change them
 - `PF2`: add a recurring task (see [Recurring tasks](#recurring-tasks))
 - `PF4`: add a task to a tasklist or Trello list
-- `PF5`: move the marked tasks to another tasklist, or another Trello list,
-  after confirmation
+- `PF5`: move the marked tasks to another tasklist or Trello list, after
+  confirmation
 - `PF6`: complete the marked tasks, after confirmation
 - `PF7` / `PF8`: previous / next page
 - `PF9`: show any tasklist or Trello list, including those not on
@@ -582,12 +584,12 @@ and the confirmation lists them all.
 `PF1` shows the details of the task marked, or with none marked, the one the
 cursor is on, read from its Trello card: its full title and its due date
 (marked overdue, or complete), to type over, then, only to look at, its
-list, its labels, its notes (Trello's description), each of its checklists
-with how many items are done and each item checked `[X]` or not `[ ]`, and
-its newest twenty comments, long text wrapped, a page at a time (`PF7` /
-`PF8`). `PF3` goes back with the marks kept. It works on a list shown with
-`PF9` too. (The task screen's help row leaves out `PF5` and `PF6`, for room:
-the row above it says what they do.)
+list, its labels, its notes (Trello's description, which `PF4` edits), each
+of its checklists with how many items are done and each item checked `[X]`
+or not `[ ]`, and its newest twenty comments, long text wrapped, a page at a
+time (`PF7` / `PF8`). `PF3` goes back with the marks kept. It works on a
+list shown with `PF9` too. (The task screen's help row leaves out `PF5` and
+`PF6`, for room: the row above it says what they do.)
 
 To rename a task, type over its title on its details screen (the first
 page; the field takes up to four rows, as the title needs) and press
@@ -599,6 +601,25 @@ goes back without saving. If it cannot be renamed, the screen says why and
 keeps what was typed. A title cannot be blanked (to finish a task,
 complete it). A title too long for the field is shown cut short; typing
 over it renames the task to what is typed.
+
+`PF4` on the `PF1` screen of a Trello card or a task on a tasklist shows its
+notes, to read and edit, a page at a time (`PF7` / `PF8`). Type over them
+and press `Enter`, which saves every page and goes back. `PF3` goes back
+without saving, warning first if anything was typed. Recurring tasks have no
+notes.
+
+A line of notes longer than the screen goes on in the next row, which a mark
+at the right shows: `+`, or `-` where it was cut within a word, such as a
+long web address. The marks are not part of the notes. Typing past the end
+of a row into a blank one goes on with the same line. On the cursor's row,
+`PF4` inserts a blank row above, `PF5` deletes it, and `PF6` changes its
+mark, in turn: `+` or `-` to join the next row to its line, or none to end
+the line there. A character the terminal cannot show is a `?`, and is kept
+as it was unless it is typed over.
+
+Notes can be up to 16,384 characters. If they were changed somewhere else,
+at Trello for example, after they were opened, `Enter` says so rather than
+save; a second `Enter` replaces them.
 
 A Trello card or a task on a tasklist can have a due date, typed as
 `yyyy-mm-dd` when adding it (`PF4`) or on its `PF1` screen; blank is none.
@@ -623,8 +644,11 @@ been closed. A task added to a temporary list, or already on it when it was
 made temporary, stays there. Tasks waiting to go back still do if the list
 stops being temporary. If the server is not running at midnight, they go
 back when it next starts; if Trello cannot be reached, it tries again every
-fifteen minutes. A tasklist cannot be removed while a task is to go back to
-it.
+fifteen minutes. This works across Trello and the tasklists too: a card
+moved to a temporary tasklist goes back to its Trello list, and a task moved
+from a tasklist to a temporary Trello list goes back to that tasklist, or
+stays if the tasklist has been removed or renamed. A tasklist cannot be
+removed while a task is to go back to it from another tasklist.
 
 Cards moved to a temporary list at Trello, by anyone, go back too. To find
 them, the server reads which list every open card on your open boards is on,
@@ -646,12 +670,21 @@ screen shows (with only one, it is picked already), then press `Enter`.
 Tasklists are set up on the `settings` screen, option `7`. To add to any
 other list, show it with `PF9` and press `PF4` there.
 
-`PF1` on a task on a tasklist changes its title and due date. Completing it
-deletes it.
+`PF1` on a task on a tasklist changes its title and due date, and shows its
+notes, which `PF4` edits. Completing it deletes it.
 
-`PF5` moves tasks from one tasklist to another, but not between a tasklist
-and Trello, so mark the two separately. `PF9` shows a tasklist as it does a
-Trello list, and `PF4` there adds to it.
+`PF5` moves tasks to any tasklist or Trello list, from either, and tasks of
+both kinds can be marked together. A task takes its title, due date and
+notes with it. A card moved to a tasklist is archived at Trello, not marked
+complete, and the task remembers it: moved to Trello again, it is that card
+again, with its checklists, comments and labels, and the title, due date and
+notes the task has now. Its checklists, comments and labels cannot be seen
+while it is on the tasklist. A due date's time of day is not kept there
+either, but the card has it still, if the day is not changed. A task made on
+a tasklist becomes a new card. If a move across fails part way, the task can
+be on both, never on neither, and the screen says so.
+
+`PF9` shows a tasklist as it does a Trello list, and `PF4` there adds to it.
 
 The server adds `.tasks` to the users file's path for the directory,
 by default `~/adhd-dash-users.json.tasks/`. Each user's file is named
@@ -665,24 +698,25 @@ the task screen comes back saying it was added; marks typed
 before `PF4` are kept. If the card cannot be added, the screen says why.
 `PF3` goes back without adding.
 
-For Trello tasks, `PF5` lists every open list on every Trello
-board you can see, not only those your tasks come from (those show their
-tag), a page at a time (`PF7` / `PF8`). Type any character beside one and
+`PF5` lists the tasklists and every open list on every Trello board you can
+see, not only those your tasks come from (those show their tag), a page at a
+time (`PF7` / `PF8`). Lists with a tag come first, then the rest, each
+sorted by the name shown, board first. Type any character beside one and
 press `Enter`; a confirmation lists the tasks and the list, and `PF4` moves
-their cards to the bottom of it, which may be on another board, then goes
-back to the task screen saying how many moved. A task moved to one of your
-lists stays on the task screen, with that list's tag; moved anywhere else,
-it leaves. `PF3` on the confirmation picks another list; on the lists, it
-goes back with nothing moved. Moving stops at the first task that fails;
-it stays marked, to try again.
+them to the bottom of it, which may be on another board, then goes back to
+the task screen saying how many moved. A task moved to one of your lists
+stays on the task screen, with that list's tag; moved anywhere else, it
+leaves. `PF3` on the confirmation picks another list; on the lists, it goes
+back with nothing moved. Moving stops at the first task that fails; it stays
+marked, to try again.
 
-`PF9` lists every open list on every Trello board you can see, then the
-tasklists, as `PF5` does (those your tasks come from show their tag), a page
-at a time. Type any character beside one and press `Enter` to show its open
-cards on a task screen of their own (TRELLO LIST, or TASKLIST); the
-heading says whether they are on your task list. It works as the task
-screen does: mark, move, complete, rename (from `PF1`), reorder and add (`PF4` adds to
-the bottom of that list), with the same keys. Its cards are read again
+`PF9` lists the tasklists and every open list on every Trello board you can
+see, in the same order as `PF5` (those your tasks come from show their tag),
+a page at a time. Type any character beside one and press `Enter` to show
+its open cards on a task screen of their own (TRELLO LIST, or TASKLIST); the
+heading says whether they are on your task list. It works as the task screen
+does: mark, move, complete, rename (from `PF1`), reorder and add (`PF4` adds
+to the bottom of that list), with the same keys. Its cards are read again
 after every change, and once a minute. `PF3` goes back to the lists, and
 `PF3` there to the task screen as it was left, with any marks kept; `PF9`
 also goes back to the lists. If Trello cannot be read, the tasklists are
@@ -1273,7 +1307,8 @@ serves them itself, over plain HTTP on `-http-port` (3280), on `-host`:
 - `/google`: where a user signs in, with their terminal user name and
   password, and connects their Google calendar (see [Agenda](#agenda));
 - `/trello`: the same, for linking their Trello account (see
-  [Tasks](#tasks)).
+  [Tasks](#tasks));
+- `/api/KEY/tasks`: a user's tasks, for another program (see [API](#api)).
 
 They are meant to be reached at an HTTPS address: served over it by the
 server itself, with a TLS domain (see [TLS](#tls)), or through a web
@@ -1287,6 +1322,22 @@ pages, and each page's canonical address, uses the public address; until
 it is set they link by path. The screen lists the three pages' public
 addresses, for the Google consent screen's Branding page. The settings are
 kept in `-users-file`; blanking all three removes them.
+
+Every request to the web site and the API is logged in the server's log (the
+journal, when installed), over HTTP and HTTPS, and on the port that sends
+browsers to HTTPS: the address it came from, the method and path, the status
+and size of the reply, and how long it took. For example:
+
+```
+web: 192.0.2.7 https GET "/api/***/tasks?..." 200 1834B 12ms user="dana"
+web: 192.0.2.9 https GET "/wp-login.php" 404 19B 0s
+```
+
+An API key is logged as `***`, with whose it was after `user=`; a `404` with
+none is a wrong key. So is anything else in a path long enough to be a key.
+What follows a `?` is not logged, only that there was something. Web
+terminal pages, on their own port, are not logged, nor are requests refused
+before they are read, such as those with a bad TLS handshake.
 
 The pages run no scripts, and are sent with a strict
 `Content-Security-Policy` and the usual headers against framing and
@@ -1304,6 +1355,66 @@ only from the site's own origin, and signing out takes the session's own
 token. A connection begun at Google is good for one return, within 10
 minutes, to the browser session that began it. The privacy policy and terms are a starting
 point: have whoever handles your organization's legal matters read them.
+
+### API
+
+A user can let another program, such as ChatGPT, read their current tasks.
+Option `8` on the `settings` screen makes an API key with `PF5` and shows
+the address to give the program, which has the key in it:
+
+```
+https://adhd.example.com/api/KEY/tasks
+```
+
+Copy it then: only a hash of the key is kept, as `api_key_hash` in
+`-users-file`, so it cannot be shown again. `PF5` again replaces the key,
+and `PF6` removes it, each asking first; the old address stops working at
+once. Changing the password does not change the key. The screen needs the
+web site's address to be set (see [Web site](#web-site)), and the program
+must be able to reach it: ChatGPT reads it from the internet.
+
+The reply, to a `GET`, is JSON: the tasks the dashboard lists, in its order,
+without the starred checklists. Those are the ones on the Trello lists and
+tasklists shown, then the recurring tasks due or due later today.
+
+```
+{
+  "user": "joelle",
+  "now": "2026-12-29T15:00:00-07:00",
+  "tasks": [
+    {
+      "title": "Call the bank",
+      "source": "trello",
+      "list": "Work / Today",
+      "tag": "work",
+      "due": "2026-12-28",
+      "overdue": true,
+      "moves_back_at_midnight_to": "Home / Errands"
+    }
+  ]
+}
+```
+
+With `?all=1` after the address, it is every task: also those on tasklists
+not shown, after the ones that are, and every recurring task, however far
+off or hidden until it is due. Trello cards are still only those on the
+lists chosen, the server keeping no others.
+
+`source` is `trello`, `tasklist` or `recurring`. `due` is a date, or a date
+and time if the task has a time; what a task does not have is left out. A
+recurring task's is when it next comes due, or if it is due now and not
+done, when it did. Times are in the user's time zone. Trello tasks can be
+fifteen minutes old, as on the task screen; if they are older, the reply
+waits for them to be read, up to 20 seconds. If some could not be read,
+`warning` says that the list may be incomplete, and the server's log says
+why.
+
+The address is as good as a password for reading the tasks: anyone who has
+it can read them. A program given it may keep it, and a web server in front
+of this one may write it in its access log. It cannot change anything, or
+read the calendar, checklists or a card's notes. A wrong key gets a `404`,
+as any address that is not there does. A restricted or new user's key does
+not work.
 
 ### TLS
 

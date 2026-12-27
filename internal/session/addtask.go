@@ -110,7 +110,7 @@ func buildAddTask(rows, cols int, now time.Time, adder TaskAdder, a *addTaskStat
 			// Why some of the lists are missing.
 			screen = append(screen, placeLine(atErrorRow, cols, line{{Content: loadErr.Error(), Color: go3270.Red, Intense: true}})...)
 		}
-		heading := fmt.Sprintf("%*s  %s", atBoardNumWidth-1, "No.", "Board / List [tag]")
+		heading := fmt.Sprintf("%*s  %s", atBoardNumWidth-1, "No.", "Tasklist, or Board / List [tag]")
 		screen = append(screen, go3270.Field{
 			Row: atBoardsRow, Col: 0, Color: go3270.Turquoise, Highlighting: go3270.Underscore,
 			Content: heading + strings.Repeat(" ", max(cols-1-len(heading), 0)),

@@ -522,6 +522,10 @@ func screenName(mode int, cl *checklistState, calc *calcState) string {
 		return "AirNow API key"
 	case modePurpleAir:
 		return "PurpleAir"
+	case modeNotes:
+		return "Task notes"
+	case modeAPIKey:
+		return "API key"
 	case modeTasklists:
 		return "Tasklists"
 	case modePreferences:

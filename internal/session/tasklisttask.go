@@ -64,6 +64,7 @@ const (
 	teTitleRow   = 3
 	teDueRow     = 4
 	teBackRow    = 6
+	teNotesRow   = 8
 	teTitleLabel = "Title ===>"
 	teTitleField = "title"
 	teDueField   = "due"
@@ -76,6 +77,10 @@ type entryState struct {
 	// entry is the task, with its title and due date as last typed; was is
 	// it before.
 	entry, was tasklist.Entry
+
+	// shown is the title as its field shows it: cut short, for one from
+	// Trello longer than the field.
+	shown string
 
 	// message reports the last key's outcome; isError colors it.
 	message string
@@ -91,14 +96,15 @@ func startEntry(e tasklist.Entry) entryState { return entryState{entry: e, was: 
 
 // buildEntry renders the screen, and where the cursor goes: the title,
 // unless the due date is what needs fixing.
-func buildEntry(rows, cols int, now time.Time, l entryState) (go3270.Screen, int, int) {
+func buildEntry(rows, cols int, now time.Time, l *entryState) (go3270.Screen, int, int) {
 	screen := titleFields(cols, "TASKLIST TASK", now)
-	screen = append(screen, placeLine(teListRow, cols, line{{Content: tasklistBoardName + " / " + l.entry.List, Color: go3270.Turquoise}})...)
+	screen = append(screen, placeLine(teListRow, cols, line{{Content: "On " + l.entry.List, Color: go3270.Turquoise}})...)
 	titleCol := len(teTitleLabel) + 1
+	l.shown = cutRunes(l.entry.Title, cols-titleCol-2)
 	screen = append(screen,
 		go3270.Field{Row: teTitleRow, Col: 0, Color: go3270.Turquoise, Content: teTitleLabel},
 		go3270.Field{
-			Row: teTitleRow, Col: titleCol, Write: true, Name: teTitleField, Content: cutRunes(l.entry.Title, cols-titleCol-2),
+			Row: teTitleRow, Col: titleCol, Write: true, Name: teTitleField, Content: l.shown,
 			Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore,
 		},
 		// Ends the title field at the edge of the screen.
@@ -106,9 +112,10 @@ func buildEntry(rows, cols int, now time.Time, l entryState) (go3270.Screen, int
 	)
 	dueCol := len(dueLabel) + 1
 	screen = append(screen, dueInput(teDueRow, cols, teDueField, l.entry.Due, dueHint)...)
-	help := "PF3=Cancel Enter=Save"
-	if l.entry.ReturnTo != "" {
-		screen = append(screen, placeLine(teBackRow, cols, backLine(tasklistDest(tasklist.List{Name: l.entry.ReturnTo})))...)
+	screen = append(screen, entryNotes(rows, cols, l.entry.Notes)...)
+	help := "PF3=Cancel Enter=Save PF4=Notes"
+	if d, ok := entryBack(l.entry); ok {
+		screen = append(screen, placeLine(teBackRow, cols, backLine(d))...)
 		help += " PF6=Stay"
 	}
 	screen = appendMessageRows(screen, rows, cols, l.message, l.isError, tePrompt, help)
@@ -118,10 +125,34 @@ func buildEntry(rows, cols int, now time.Time, l entryState) (go3270.Screen, int
 	return screen, teTitleRow, titleCol + 1
 }
 
+// entryNotes shows as much of notes as fits on the screen for their task.
+func entryNotes(rows, cols int, notes string) go3270.Screen {
+	screen := placeLine(teNotesRow, cols, line{{Content: "Notes (PF4 edits them)", Color: go3270.Turquoise, Intense: true}})
+	if notes == "" {
+		return append(screen, placeLine(teNotesRow+1, cols, line{{Content: "  No notes.", Color: go3270.Blue}})...)
+	}
+	var lines []string
+	for _, l := range strings.Split(notes, "\n") {
+		lines = append(lines, wrapText(l, cols-4)...)
+	}
+	fit := max(rows-3-teNotesRow, 1)
+	more := len(lines) > fit
+	if more {
+		lines = lines[:fit-1]
+	}
+	for i, l := range lines {
+		screen = append(screen, placeLine(teNotesRow+1+i, cols, line{{Content: "  " + l, Color: go3270.Green}})...)
+	}
+	if more {
+		screen = append(screen, placeLine(teNotesRow+fit, cols, line{{Content: "  ... PF4 shows the rest.", Color: go3270.Blue}})...)
+	}
+	return screen
+}
+
 // stay has the task stay on its list, rather than go back at midnight.
 func (l *entryState) stay(store *tasklist.Store, owner int, logf func(string, ...any)) {
 	l.message, l.isError, l.cursorOnDue = "", false, false
-	if l.entry.ReturnTo == "" {
+	if _, ok := entryBack(l.entry); !ok {
 		return
 	}
 	if err := store.CancelReturn(owner, l.entry.ID); err != nil {
@@ -129,7 +160,7 @@ func (l *entryState) stay(store *tasklist.Store, owner int, logf func(string, ..
 		return
 	}
 	logf("had task %q stay on %s", l.was.Title, l.entry.List)
-	l.entry.ReturnTo, l.entry.ReturnOn = "", ""
+	l.entry.ReturnTo, l.entry.ReturnOn, l.entry.ReturnTrello = "", "", nil
 	l.message = "It stays on this list."
 }
 
@@ -138,7 +169,8 @@ func (l *entryState) keepTyped(values map[string]string) {
 	if v, ok := values[teDueField]; ok {
 		l.entry.Due = strings.TrimSpace(v)
 	}
-	if v, ok := values[teTitleField]; ok {
+	// One shown cut short and left alone is not to be cut.
+	if v, ok := values[teTitleField]; ok && (l.shown == "" || strings.TrimSpace(v) != strings.TrimSpace(l.shown)) {
 		l.entry.Title = strings.TrimSpace(v)
 	}
 }
@@ -170,18 +202,15 @@ func (l *entryState) save(values map[string]string, store *tasklist.Store, owner
 	return true
 }
 
-// The tasklists are offered as the lists of a board of their own, named
-// tasklistBoardName. Trello's IDs are hexadecimal, so its board's ID,
-// tasklistBoard, is never one of them.
-const (
-	tasklistBoard     = "tasklist"
-	tasklistBoardName = "Tasklist"
-)
+// The tasklists are offered as the lists of a board of their own, which has
+// no name, so that each is shown by its name alone. Trello's IDs are
+// hexadecimal, so its board's ID, tasklistBoard, is never one of them.
+const tasklistBoard = "tasklist"
 
 // tasklistDest is l as a list to add tasks to. As a Trello list has, it has
 // its tag only if its tasks are shown.
 func tasklistDest(l tasklist.List) tasks.Destination {
-	d := tasks.Destination{BoardID: tasklistBoard, Board: tasklistBoardName, ListID: tasklistCard + l.Name, List: l.Name, Temporary: l.Temporary}
+	d := tasks.Destination{BoardID: tasklistBoard, ListID: tasklistCard + l.Name, List: l.Name, Temporary: l.Temporary}
 	if l.Shown {
 		d.Tag = l.Tag
 	}

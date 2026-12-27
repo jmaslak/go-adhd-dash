@@ -39,6 +39,11 @@ type TaskSource interface {
 	// date off.
 	SetDue(ctx context.Context, t tasks.Task, due time.Time) error
 
+	// SetNotes changes one task's notes, if they are still was, or with
+	// was nil, whatever they are, else failing with
+	// tasklist.ErrNotesChanged.
+	SetNotes(ctx context.Context, t tasks.Task, was *string, notes string) error
+
 	// Reposition moves one task within its list: to "top", "bottom", or a
 	// position as Trello numbers them.
 	Reposition(ctx context.Context, t tasks.Task, pos string) error
@@ -492,8 +497,6 @@ func (tp *taskPageState) handleList(resp go3270.Response, all []tasks.Task, tota
 			tp.message, tp.isError = "Changing tasks is not available.", true
 		case resp.AID == go3270.AIDPF5 && slices.ContainsFunc(marked, isRecurring):
 			tp.message, tp.isError = "Recurring tasks cannot be moved; unmark them first.", true
-		case resp.AID == go3270.AIDPF5 && slices.ContainsFunc(marked, inTasklist) && countFunc(marked, inTasklist) != len(marked):
-			tp.message, tp.isError = "Move tasklist and Trello tasks separately.", true
 		case resp.AID == go3270.AIDPF5:
 			tp.moving = marked
 			return taskListMove

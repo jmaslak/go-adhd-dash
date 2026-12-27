@@ -310,10 +310,12 @@ func main() {
 
 	// The web pages, over HTTP for a web server in front, which gives
 	// their public HTTPS address, set on the admin menu.
-	webHandler := &web.Server{Users: userStore, Audit: auditLog, TrelloBaseURL: *trelloURL}
+	webHandler := &web.Server{Users: userStore, Audit: auditLog, TrelloBaseURL: *trelloURL,
+		Tasks: func(ctx context.Context, u users.User, all bool) any { return cfg.APITasks(ctx, u, all) }}
+	logRequests := func(h http.Handler) http.Handler { return web.LogRequests(h, nil) }
 	if *httpPort != 0 {
 		httpAddr := net.JoinHostPort(*host, fmt.Sprint(*httpPort))
-		serveHTTP(httpAddr, webHandler, shutdown)
+		serveHTTP(httpAddr, logRequests(webHandler), shutdown)
 		cfg.HTTPListen = "http://" + httpAddr
 	}
 
@@ -330,7 +332,8 @@ func main() {
 	tlsService := certs.NewService(certs.ServiceConfig{
 		Manager: certMgr, File: *tlsDomainFile,
 		Host: *host, HTTPSPort: *httpsPort, ACMEPort: *acmeHTTPPort,
-		Web: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		LogRequests: logRequests,
+		Web: logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/3270" || r.URL.Path == "/3270/" {
 				if u := webTerm.URL(r.Host); u != "" {
 					http.Redirect(w, r, u, http.StatusFound)
@@ -338,7 +341,7 @@ func main() {
 				}
 			}
 			webHandler.ServeHTTP(w, r)
-		}),
+		})),
 		OnChange: func() { webTerm.Reconcile() },
 	})
 	// A domain that cannot be served is not quietly left unencrypted.

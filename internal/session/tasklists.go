@@ -4,6 +4,7 @@
 package session
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +26,14 @@ const (
 	tlNameWidth = 30
 )
 
-// tasklistsState is one session's tasklists screen. The lists edited keep
-// the row numbers of the original ones until Enter saves every page.
+// tasklistsState is one session's tasklists screen. The lists are in
+// alphabetical order, and those edited keep the row numbers of the original
+// ones until Enter saves every page, which puts them in order again.
 type tasklistsState struct {
+	// stored is the original lists in the order they are kept in, which is
+	// theirs on other screens and is not changed here.
+	stored []tasklist.List
+
 	original, edited []tasklist.List
 	start, size      int
 
@@ -36,6 +42,32 @@ type tasklistsState struct {
 
 	message string
 	isError bool
+}
+
+// startTasklists begins editing lists, given in the order they are kept in.
+func startTasklists(lists []tasklist.List) tasklistsState {
+	var c tasklistsState
+	c.reset(lists)
+	return c
+}
+
+// reset shows lists, given in the order they are kept in, as saved.
+func (c *tasklistsState) reset(lists []tasklist.List) {
+	c.stored = lists
+	c.original = slices.SortedStableFunc(slices.Values(lists), func(a, b tasklist.List) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	c.edited = slices.Clone(c.original)
+}
+
+// inStoredOrder is the lists as edited, in the order the original ones are
+// kept in, then those added.
+func (c *tasklistsState) inStoredOrder() []tasklist.List {
+	out := make([]tasklist.List, 0, len(c.edited))
+	for _, l := range c.stored {
+		out = append(out, c.edited[slices.Index(c.original, l)])
+	}
+	return append(out, c.edited[len(c.original):]...)
 }
 
 // tasklistNameField is the name of the name field of the list on row i.
@@ -142,22 +174,23 @@ func (c *tasklistsState) handle(resp go3270.Response, store *tasklist.Store, own
 			c.start += c.size
 		}
 	case go3270.AIDEnter:
-		if err := store.SetLists(owner, c.original, c.edited); err != nil {
+		saved := c.inStoredOrder()
+		if err := store.SetLists(owner, c.stored, saved); err != nil {
 			c.message, c.isError = "Could not save: "+err.Error()+".", true
 			return false
 		}
 		// Blank rows are omitted on disk. Match those saved rows for the next edit.
-		c.edited = slices.DeleteFunc(c.edited, func(item tasklist.List) bool { return item.Name == "" })
-		if !slices.Equal(c.original, c.edited) {
+		saved = slices.DeleteFunc(saved, func(item tasklist.List) bool { return item.Name == "" })
+		if !slices.Equal(c.stored, saved) {
 			shown := 0
-			for _, item := range c.edited {
+			for _, item := range saved {
 				if item.Shown {
 					shown++
 				}
 			}
-			logf("saved %s, %d shown", countText(len(c.edited), "tasklist", 0, 1), shown)
+			logf("saved %s, %d shown", countText(len(saved), "tasklist", 0, 1), shown)
 		}
-		c.original = slices.Clone(c.edited)
+		c.reset(saved)
 		c.start = min(c.start, (len(c.edited)-1)/c.size*c.size)
 		c.message = "Tasklists saved."
 	}

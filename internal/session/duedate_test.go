@@ -179,7 +179,7 @@ func TestTasklistDue(t *testing.T) {
 	if l.save(map[string]string{teDueField: "x"}, store, 1, logf) || !l.cursorOnDue {
 		t.Errorf("took a bad date: %q", l.message)
 	}
-	if _, row, _ := buildEntry(24, 80, dueNow, l); row != teDueRow {
+	if _, row, _ := buildEntry(24, 80, dueNow, &l); row != teDueRow {
 		t.Errorf("cursor on row %d", row)
 	}
 	if !l.save(map[string]string{teDueField: "2027-01-05"}, store, 1, logf) {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -135,6 +136,7 @@ type trelloItem struct {
 	DueComplete bool      `json:"dueComplete"`
 
 	Active time.Time `json:"dateLastActivity"`
+	Desc   string    `json:"desc"` // its notes
 }
 
 // errNotFound reports something Trello does not have, or not for this user.
@@ -143,6 +145,12 @@ var errNotFound = errors.New("404 Not Found")
 // do makes one request, with query and the credentials, decoding the JSON
 // reply into out.
 func (c *trelloClient) do(ctx context.Context, method, path string, query url.Values, out any) error {
+	return c.doForm(ctx, method, path, query, nil, out)
+}
+
+// doForm is do with form as the request's body, nil for none: for notes,
+// which are too long for an address.
+func (c *trelloClient) doForm(ctx context.Context, method, path string, query, form url.Values, out any) error {
 	endpoint, err := url.Parse(c.baseURL)
 	if err != nil {
 		return fmt.Errorf("invalid Trello base URL: %w", err)
@@ -152,9 +160,16 @@ func (c *trelloClient) do(ctx context.Context, method, path string, query url.Va
 	query.Set("token", c.token)
 	endpoint.RawQuery = query.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), nil)
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), body)
 	if err != nil {
 		return err
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -218,20 +233,24 @@ func fetchTasks(ctx context.Context, c *trelloClient, lists []Destination) ([]Ta
 // card reads a card: where it is, and what a task has of it.
 func (c *trelloClient) card(ctx context.Context, cardID string) (trelloItem, error) {
 	var card trelloItem
-	query := url.Values{"fields": {"name,idList,closed,due,dueComplete"}}
+	query := url.Values{"fields": {"name,desc,idList,closed,due,dueComplete"}}
 	err := c.do(ctx, http.MethodGet, "1/cards/"+url.PathEscape(cardID), query, &card)
 	return card, err
 }
 
-// createCard adds a card named name, due at due unless that is zero, at the
-// bottom of list listID, returning its ID.
-func (c *trelloClient) createCard(ctx context.Context, listID, name string, due time.Time) (string, error) {
+// createCard adds a card named name, with notes, due at due unless that is
+// zero, at the bottom of list listID, returning its ID.
+func (c *trelloClient) createCard(ctx context.Context, listID, name, notes string, due time.Time) (string, error) {
 	var card trelloItem
 	query := url.Values{"idList": {listID}, "name": {name}, "pos": {"bottom"}}
 	if !due.IsZero() {
 		query.Set("due", due.UTC().Format(time.RFC3339))
 	}
-	if err := c.do(ctx, http.MethodPost, "1/cards", query, &card); err != nil {
+	var form url.Values
+	if notes != "" {
+		form = url.Values{"desc": {notes}}
+	}
+	if err := c.doForm(ctx, http.MethodPost, "1/cards", query, form, &card); err != nil {
 		return "", err
 	}
 	if card.ID == "" {
@@ -251,6 +270,61 @@ func (c *trelloClient) moveCard(ctx context.Context, cardID, boardID, listID str
 	}
 	if card.IDList != listID {
 		return fmt.Errorf("trello: %s: the card was not moved", path)
+	}
+	return nil
+}
+
+// setCardNotes changes a card's notes from was, which they are now.
+func (c *trelloClient) setCardNotes(ctx context.Context, cardID, was, notes string) error {
+	if was == notes {
+		return nil
+	}
+	var card trelloItem
+	path := "1/cards/" + url.PathEscape(cardID)
+	if err := c.doForm(ctx, http.MethodPut, path, url.Values{"fields": {"desc"}}, url.Values{"desc": {notes}}, &card); err != nil {
+		return err
+	}
+	// Trello may tidy what it is given, so only no change is a failure.
+	if card.Desc == was {
+		return fmt.Errorf("trello: %s: the notes were not changed", path)
+	}
+	return nil
+}
+
+// shelveCard archives a card, as it is.
+func (c *trelloClient) shelveCard(ctx context.Context, cardID string) error {
+	var card trelloItem
+	path := "1/cards/" + url.PathEscape(cardID)
+	if err := c.do(ctx, http.MethodPut, path, url.Values{"closed": {"true"}, "fields": {"closed"}}, &card); err != nil {
+		return err
+	}
+	if !card.Closed {
+		return fmt.Errorf("trello: %s: the card was not archived", path)
+	}
+	return nil
+}
+
+// reopenCard takes a card out of the archive, to the bottom of d's list,
+// titled name, and with setDue, due at due, or for zero, not at all.
+func (c *trelloClient) reopenCard(ctx context.Context, cardID, name string, setDue bool, due time.Time, d Destination) error {
+	var card trelloItem
+	query := url.Values{
+		"closed": {"false"}, "idBoard": {d.BoardID}, "idList": {d.ListID}, "pos": {"bottom"}, "name": {name},
+		"fields": {"idList,closed"},
+	}
+	if setDue {
+		query.Set("due", "")
+		if !due.IsZero() {
+			query.Set("due", due.UTC().Format(time.RFC3339))
+			query.Set("dueComplete", "false")
+		}
+	}
+	path := "1/cards/" + url.PathEscape(cardID)
+	if err := c.do(ctx, http.MethodPut, path, query, &card); err != nil {
+		return err
+	}
+	if card.Closed || card.IDList != d.ListID {
+		return fmt.Errorf("trello: %s: the card was not put back on a list", path)
 	}
 	return nil
 }

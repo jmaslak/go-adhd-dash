@@ -491,16 +491,20 @@ func (s *Server) recentFailures(key string) []time.Time {
 }
 
 // record adds a sign-in event to the audit log, marked as from the web,
-// with the address the request came from. Any X-Forwarded-For header is
-// ignored: the client sets it as it likes, and no proxy here vouches for
-// it, so it would put a made-up address in the log.
+// with the address the request came from.
 func (s *Server) record(event string, r *http.Request, name string, extra ...audit.Field) {
-	ip := r.RemoteAddr
-	if h, _, err := net.SplitHostPort(ip); err == nil {
-		ip = h
-	}
-	fields := []audit.Field{audit.F("user", name), audit.F("via", "web"), audit.F("ip", ip)}
+	fields := []audit.Field{audit.F("user", name), audit.F("via", "web"), audit.F("ip", clientIP(r))}
 	s.Audit.Record(event, append(fields, extra...)...)
+}
+
+// clientIP is the address r came from, for the logs. Any X-Forwarded-For
+// header is ignored: the client sets it as it likes, and no proxy here
+// vouches for it, so it would put a made-up address in the log.
+func clientIP(r *http.Request) string {
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return h
+	}
+	return r.RemoteAddr
 }
 
 // sameOrigin reports whether a form posted in r came from the site at home:

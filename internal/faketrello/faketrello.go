@@ -254,10 +254,11 @@ type wireCard struct {
 	DueComplete bool       `json:"dueComplete"`
 
 	DateLastActivity time.Time `json:"dateLastActivity"`
+	Desc             string    `json:"desc"`
 }
 
 func (c *card) wire() wireCard {
-	w := wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed, DueComplete: c.dueComplete, DateLastActivity: c.active.UTC()}
+	w := wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed, DueComplete: c.dueComplete, DateLastActivity: c.active.UTC(), Desc: c.desc}
 	if due := c.due.UTC(); !c.due.IsZero() {
 		w.Due = &due
 	}
@@ -367,7 +368,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c := s.addCard(listID, name)
-		c.due = due
+		c.due, c.desc = due, r.PostFormValue("desc")
 		reply(c.wire())
 
 	case r.Method == http.MethodPut && strings.HasPrefix(p, "/1/cards/"):
@@ -409,8 +410,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			c.pos = f
 		}
-		if q.Get("closed") == "true" {
-			c.closed = true
+		// Notes are sent as a form, the rest in the address.
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		if r.PostForm.Has("desc") {
+			c.desc = r.PostForm.Get("desc")
+		}
+		if q.Has("closed") {
+			c.closed = q.Get("closed") == "true"
 		}
 		if q.Has("due") {
 			due, err := parseDue(q.Get("due"))

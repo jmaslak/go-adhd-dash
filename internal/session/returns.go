@@ -14,7 +14,6 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
 	"github.com/jmaslak/go-adhd-dash/internal/returns"
-	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
@@ -63,27 +62,12 @@ func (u userTasks) moveCard(ctx context.Context, t tasks.Task, d tasks.Destinati
 	if err != nil {
 		return err
 	}
-	// One moved from a temporary list to another goes back to where it was
-	// before either.
-	home := t.Dest
+	home, err := u.cardHome(t, lists, kept)
+	if err != nil {
+		return err
+	}
 	was := slices.IndexFunc(kept, func(r returns.Return) bool { return r.CardID == t.CardID })
-	if was >= 0 && kept[was].At == t.Dest.ListID {
-		home = kept[was].To
-	}
-	isTemporary := func(id string) bool {
-		return slices.ContainsFunc(lists, func(l tasks.Destination) bool { return l.ListID == id && l.Temporary })
-	}
-	if home == t.Dest && isTemporary(t.Dest.ListID) {
-		// It may have been moved there at Trello, and not been found yet.
-		seen, ok, err := u.returns.Home(u.owner, t.CardID)
-		if err != nil {
-			return err
-		}
-		if ok {
-			home = seen
-		}
-	}
-	if !isTemporary(d.ListID) || home.ListID == d.ListID {
+	if !isTemporary(lists, d.ListID) || home.ListID == d.ListID {
 		if err := u.trello.Move(ctx, t, d); err != nil {
 			return err
 		}
@@ -104,6 +88,28 @@ func (u userTasks) moveCard(ctx context.Context, t tasks.Task, d tasks.Destinati
 		return errors.Join(err, u.returns.Remove(u.owner, t.CardID))
 	}
 	return nil
+}
+
+// isTemporary reports whether the one of lists with ID id is temporary.
+func isTemporary(lists []tasks.Destination, id string) bool {
+	return slices.ContainsFunc(lists, func(l tasks.Destination) bool { return l.ListID == id && l.Temporary })
+}
+
+// cardHome is where the card t goes back to if moved to a temporary list:
+// the list it is on, or if that is temporary too, where it was before it.
+// lists are those its user chose, and kept their returns.
+func (u userTasks) cardHome(t tasks.Task, lists []tasks.Destination, kept []returns.Return) (tasks.Destination, error) {
+	i := slices.IndexFunc(kept, func(r returns.Return) bool { return r.CardID == t.CardID && r.At == t.Dest.ListID })
+	if i >= 0 {
+		return kept[i].To, nil
+	}
+	if u.returns != nil && isTemporary(lists, t.Dest.ListID) {
+		// It may have been moved there at Trello, and not been found yet.
+		if seen, ok, err := u.returns.Home(u.owner, t.CardID); ok || err != nil {
+			return seen, err
+		}
+	}
+	return t.Dest, nil
 }
 
 // CancelReturn has t stay where it is.
@@ -138,8 +144,7 @@ func (u userTasks) withReturns(ts []tasks.Task) ([]tasks.Task, error) {
 	for i, t := range ts {
 		ts[i].Back = nil
 		if inTasklist(t) {
-			if t.Entry.ReturnTo != "" {
-				d := tasklistDest(tasklist.List{Name: t.Entry.ReturnTo})
+			if d, ok := entryBack(*t.Entry); ok {
 				ts[i].Back = &d
 			}
 		} else if j := slices.IndexFunc(kept, func(r returns.Return) bool { return r.CardID == t.CardID && r.At == t.Dest.ListID }); j >= 0 {
@@ -227,6 +232,16 @@ func (r *returnRunner) sync(ctx context.Context, u users.User, now time.Time) er
 	if err != nil {
 		return err
 	}
+	// A card can go back to a tasklist.
+	if r.cfg.Tasklists != nil {
+		tls, err := r.cfg.Tasklists.Lists(u.ID)
+		if err != nil {
+			return err
+		}
+		for _, l := range tls {
+			lists[tasklistDest(l).ListID] = true
+		}
+	}
 	midnight := today.At(0, now.Location())
 	seen := make([]returns.Seen, 0, len(cards))
 	for _, c := range cards {
@@ -279,6 +294,9 @@ func (r *returnRunner) run(ctx context.Context, now time.Time) {
 					return err
 				})
 			}
+			if r.cfg.Tasklists != nil {
+				r.try(fmt.Sprintf("%q's tasks from Trello", u.Name), now, func() error { return r.returnToTrello(ctx, u, today, now) })
+			}
 			if r.cfg.Returns == nil {
 				continue
 			}
@@ -293,13 +311,9 @@ func (r *returnRunner) run(ctx context.Context, now time.Time) {
 						continue
 					}
 					r.try(fmt.Sprintf("%q's card %s to %s", u.Name, k.CardID, k.To), now, func() error {
-						trello := r.cfg.tasksFor(&u)
-						if trello == nil {
-							return errNoTrello
-						}
 						ctx, cancel := context.WithTimeout(ctx, taskChangeTimeout)
 						defer cancel()
-						why, err := trello.Return(ctx, k.CardID, k.At, k.To)
+						why, err := r.returnCard(ctx, u, k)
 						if err != nil {
 							return err
 						}

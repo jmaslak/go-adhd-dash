@@ -9,6 +9,7 @@ package session
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -316,6 +317,11 @@ func Handle(rawConn net.Conn, cfg Config) {
 	var wt webTermState
 	var an airNowKeyState
 	var pa purpleAirState
+	var ak apiKeyState
+	// nt is the notes of the task on the screen notesOf, modeTaskDetails
+	// or modeEntry.
+	var nt notesState
+	notesOf := modeTaskDetails
 	defer cfg.Chat.unwatch(sessionID)
 	var lights lightWatch // the busy state the dashboard shows, to redraw when it changes
 	defer lights.stop()
@@ -369,7 +375,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 			if err != nil {
 				return "Could not read your tasklists: " + err.Error()
 			}
-			mode, tl = modeTasklists, tasklistsState{original: lists, edited: slices.Clone(lists)}
+			mode, tl = modeTasklists, startTasklists(lists)
 		case "termtest":
 			mode, tt = modeTermTest, termTestState{}
 		case "purpleair":
@@ -377,6 +383,11 @@ func Handle(rawConn net.Conn, cfg Config) {
 				return "There is no user database to keep your sensor in."
 			}
 			mode, pa = modePurpleAir, purpleAirState{}
+		case "apikey":
+			if user == nil || cfg.Users == nil {
+				return "There is no user database to keep an API key in."
+			}
+			mode, ak = modeAPIKey, apiKeyState{}
 		case "trello":
 			t, why := startTrello(cfg.Users, id, cfg.webListen() != "", cfg.TrelloBaseURL)
 			if why != "" {
@@ -548,7 +559,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 			screen, cursorRow, cursorCol = buildHelp(rows, cols, now, message)
 			redrawOnTimer = false
 		case modeEntry:
-			screen, cursorRow, cursorCol = buildEntry(rows, cols, now, lt)
+			screen, cursorRow, cursorCol = buildEntry(rows, cols, now, &lt)
 			redrawOnTimer = false
 		case modeAddTask:
 			screen, cursorRow, cursorCol = buildAddTask(rows, cols, now, tp.adder(cfg.screenBackend(user)), &at)
@@ -637,6 +648,13 @@ func Handle(rawConn net.Conn, cfg Config) {
 			redrawOnTimer = false
 		case modeWebTerm:
 			screen, cursorRow, cursorCol = buildWebTerm(rows, cols, now, cfg.Web3270, &wt)
+			redrawOnTimer = false
+		case modeNotes:
+			screen, cursorRow, cursorCol = nt.build(rows, cols, now)
+			redrawOnTimer = false
+		case modeAPIKey:
+			has, err := hasAPIKey(cfg.Users, user.ID)
+			screen, cursorRow, cursorCol = buildAPIKey(rows, cols, now, user.Name, has, err, &ak), rows-1, 0
 			redrawOnTimer = false
 		case modePurpleAir:
 			var current *users.PurpleAir
@@ -803,6 +821,32 @@ func Handle(rawConn net.Conn, cfg Config) {
 		case modeTaskDetails:
 			if td.handle(resp, tp.source(cfg.ownTasks(user)), userNow().Location(), logf) {
 				mode = modeTasks
+			} else if resp.AID == go3270.AIDPF4 && td.err == nil {
+				notesOf, mode, nt = mode, modeNotes, startNotes(td.title(), td.details.Notes, cp)
+			}
+		case modeNotes:
+			src := tp.source(cfg.ownTasks(user))
+			back, saved := nt.handle(resp, func(ctx context.Context, was *string, notes string) error {
+				if src == nil {
+					return errors.New("changing notes is not available")
+				}
+				return src.SetNotes(ctx, tp.detailsOf, was, notes)
+			}, logf)
+			if back {
+				mode = notesOf
+			}
+			if saved != nil {
+				const said = "Saved the notes."
+				if notesOf == modeEntry {
+					lt.entry.Notes, lt.was.Notes, lt.message, lt.isError = *saved, *saved, said, false
+				} else {
+					td.details.Notes, td.message, td.isError = *saved, said, false
+					// As Trello has them now: if it tidied them, editing
+					// them again would find them changed.
+					if fresh := startDetails(cfg.screenBackend(user), tp.detailsOf); fresh.err == nil {
+						td.details = fresh.details
+					}
+				}
 			}
 		case modeRecurring:
 			if back, said, isError := rt.handle(resp, cfg.Recurring, user.ID, userNow(), logf); back {
@@ -846,6 +890,10 @@ func Handle(rawConn net.Conn, cfg Config) {
 					tp.view.stale = true
 				}
 				tp.message, tp.isError = "Saved the task.", false
+			} else if resp.AID == go3270.AIDPF4 {
+				lt.keepTyped(resp.Values)
+				lt.message, lt.isError = "", false
+				notesOf, mode, nt = mode, modeNotes, startNotes(lt.was.Title, lt.entry.Notes, cp)
 			} else if resp.AID == go3270.AIDPF6 {
 				lt.keepTyped(resp.Values)
 				lt.stay(cfg.Tasklists, user.ID, logf)
@@ -1029,6 +1077,10 @@ func Handle(rawConn net.Conn, cfg Config) {
 			if wt.handle(resp, cfg.Web3270, logf) {
 				mode = modeAdmin
 			}
+		case modeAPIKey:
+			if ak.handle(resp, cfg.Users, user, cfg.webListen() != "", logf) {
+				mode = settingsBack
+			}
 		case modePurpleAir:
 			var check PurpleAirChecker // nil, not a nil *weather.PurpleAirCache, for none
 			if cfg.PurpleAir != nil {
@@ -1133,6 +1185,8 @@ const (
 	modeWeather
 	modeAirNowKey
 	modePurpleAir
+	modeAPIKey
+	modeNotes
 )
 
 // chatName is who a session is on the chat: its user's name, or with no
@@ -1144,9 +1198,9 @@ func chatName(u *users.User, lu string) string {
 	return u.Name
 }
 
-// taskBackend is c as a TaskBackend, nil (not a nil *tasks.Cache in an
+// taskBackend is c as a CardBackend, nil (not a nil *tasks.Cache in an
 // interface) when c is nil.
-func taskBackend(c *tasks.Cache) TaskBackend {
+func taskBackend(c *tasks.Cache) CardBackend {
 	if c == nil {
 		return nil
 	}

@@ -294,7 +294,7 @@ func TestMoveScreenReturn(t *testing.T) {
 	}
 
 	l := startEntry(*task.Entry)
-	s, _, _ = buildEntry(24, 80, dueNow, l)
+	s, _, _ = buildEntry(24, 80, dueNow, &l)
 	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "at midnight. PF6 has it stay.") || !strings.Contains(text, "PF6=Stay") {
 		t.Errorf("its screen:\n%s", text)
 	}
@@ -311,7 +311,7 @@ func TestTemporaryLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := tasklistsState{original: lists, edited: slices.Clone(lists)}
+	p := startTasklists(lists)
 	p.build(24, 80, now)
 	p.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{tasklistTempField(0): "t"}}, store, 1, noLog)
 	if got, err := store.Lists(1); err != nil || !got[0].Temporary || !got[0].Shown {

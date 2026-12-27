@@ -45,21 +45,7 @@ type moveTaskState struct {
 
 // startMove begins moving ts, reading where they can go from mover.
 func startMove(mover TaskMover, ts []tasks.Task) moveTaskState {
-	// Read only the lists that can accept these tasks. Tasklist moves work offline.
-	var src ListSource = mover
-	if v, ok := src.(*listView); ok {
-		src = v.backend
-	}
-	if u, ok := src.(userTasks); ok && len(ts) > 0 {
-		if inTasklist(ts[0]) {
-			u.trello = nil
-		} else {
-			u.tasklists = nil
-		}
-		src = u
-	}
-	p := loadListPicker(src)
-	return moveTaskState{moving: ts, listPicker: p}
+	return moveTaskState{moving: ts, listPicker: loadListPicker(mover)}
 }
 
 // buildMoveTask renders the move-task screen, the lists or the
@@ -96,8 +82,21 @@ func buildMoveConfirm(rows, cols int, now time.Time, m *moveTaskState) go3270.Sc
 		screen = append(screen, placeLine(taskHeaderRow+1, cols, line{{Content: "That list is temporary: at midnight, they go back to where they were.", Color: go3270.Yellow}})...)
 	}
 
+	// The notes are above the message row: where they go, and above that,
+	// for cards going to a tasklist, what becomes of them.
+	notes := []string{"They go to the bottom of that list."}
+	switch {
+	case d.Tag != "":
+		notes[0] = "They go to the bottom of that list, tagged [" + d.Tag + "]."
+	case !m.shown[d.ListID]:
+		notes[0] = "They go to the bottom of that list, whose tasks are not shown here."
+	}
+	if d.BoardID == tasklistBoard && countFunc(m.moving, inTasklist) < len(m.moving) {
+		notes = []string{"Trello cards are archived; moved back, they have their checklists again.", notes[0]}
+	}
+
 	// The tasks run from below the heading to above the note.
-	limit := max(rows-3-(taskHeaderRow+2), 1)
+	limit := max(rows-2-len(notes)-(taskHeaderRow+2), 1)
 	shown := m.moving
 	if len(shown) > limit {
 		shown = shown[:limit-1]
@@ -111,11 +110,9 @@ func buildMoveConfirm(rows, cols int, now time.Time, m *moveTaskState) go3270.Sc
 		screen = append(screen, placeLineAt(row, taskTitleCol, cols, line{{Content: fmt.Sprintf("... and %d more", len(m.moving)-len(shown)), Color: go3270.Blue}})...)
 	}
 
-	note := "Their cards go to the bottom of that list, tagged [" + d.Tag + "]."
-	if d.Tag == "" {
-		note = "Their cards go to the bottom of that list, whose tasks are not shown here."
+	for i, note := range notes {
+		screen = append(screen, placeLine(rows-2-len(notes)+i, cols, line{{Content: note, Color: go3270.Turquoise}})...)
 	}
-	screen = append(screen, placeLine(rows-3, cols, line{{Content: note, Color: go3270.Turquoise}})...)
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: "Press PF4 to move them, or PF3 to pick another list.", Color: go3270.White, Intense: true}})...)
 	return append(screen, go3270.Field{Row: rows - 1, Col: 0, Color: go3270.Blue, Content: truncate("PF3=Back PF4=Move", cols-1)})
 }

@@ -32,8 +32,14 @@ type Destination struct {
 	Temporary bool
 }
 
-// String names d as "board / list".
-func (d Destination) String() string { return d.Board + " / " + d.List }
+// String names d as "board / list", or by its list alone if its board has no
+// name, as the tasklists' has not.
+func (d Destination) String() string {
+	if d.Board == "" {
+		return d.List
+	}
+	return d.Board + " / " + d.List
+}
 
 // tags are the tags d's tasks are given: its tag, if it has one.
 func (d Destination) tags() []string {
@@ -71,6 +77,9 @@ type Task struct {
 	// Due is when the task is due; zero for no due date, or for a card's
 	// marked complete.
 	Due time.Time
+
+	// Notes are its card's notes, which only Find reads.
+	Notes string
 
 	// Back is the list the task goes back to at midnight; nil for none.
 	// The cache does not know it.
@@ -124,6 +133,7 @@ type Cache struct {
 	snap       Snapshot
 	next       time.Time // when to fetch again
 	refreshing bool
+	fetched    chan struct{} // closed when the fetch under way ends
 
 	// gen counts the local changes. A fetch begun before one may not
 	// include it, so its result is thrown away and another begun.
@@ -153,13 +163,33 @@ func (c *Cache) Snapshot() Snapshot {
 	return s
 }
 
+// Wait begins a fetch if one is due, as Snapshot does, and waits until none
+// is under way, or ctx is done, so that the next Snapshot is current. A
+// fetch that fails is in the Snapshot, not returned.
+func (c *Cache) Wait(ctx context.Context) error {
+	for {
+		c.mu.Lock()
+		c.maybeFetch()
+		refreshing, fetched := c.refreshing, c.fetched
+		c.mu.Unlock()
+		if !refreshing {
+			return nil
+		}
+		select {
+		case <-fetched:
+		case <-ctx.Done():
+			return fmt.Errorf("waiting for Trello: %w", ctx.Err())
+		}
+	}
+}
+
 // maybeFetch begins a fetch if one is due and none is under way. c.mu must
 // be held.
 func (c *Cache) maybeFetch() {
 	if c.refreshing || c.now().Before(c.next) {
 		return
 	}
-	c.refreshing = true
+	c.refreshing, c.fetched = true, make(chan struct{})
 	c.fetches.Add(1)
 	go c.fetch(c.gen)
 }
@@ -188,6 +218,7 @@ func (c *Cache) fetch(gen int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.refreshing = false
+	defer close(c.fetched) // this fetch's: one begun below has its own
 	now := c.now()
 	switch {
 	case gen != c.gen:
@@ -349,40 +380,144 @@ func (c *Cache) Move(ctx context.Context, t Task, d Destination) error {
 	return nil
 }
 
-// Return moves the card with ID cardID to the bottom of d's list, if it is
-// still open, and still on the list with ID from, and d's list is still
-// open. If not, it is left alone, and why says why.
-func (c *Cache) Return(ctx context.Context, cardID, from string, d Destination) (why string, err error) {
+// Find is the card with ID cardID, if it is still open, and still on the
+// list with ID from. If not, why says why.
+func (c *Cache) Find(ctx context.Context, cardID, from string) (t Task, why string, err error) {
 	client, err := c.client()
 	if err != nil {
-		return "", err
+		return Task{}, "", err
 	}
 	card, err := client.card(ctx, cardID)
 	switch {
 	case errors.Is(err, errNotFound):
-		return "it is no longer there", nil
+		return Task{}, "it is no longer there", nil
 	case err != nil:
-		return "", err
+		return Task{}, "", err
 	case card.Closed:
-		return "it is completed", nil
+		return Task{}, "it is completed", nil
 	case card.IDList != from:
-		return "it has been moved since", nil
+		return Task{}, "it has been moved since", nil
+	}
+	t = Task{Title: card.Name, CardID: cardID, Notes: card.Desc}
+	if !card.DueComplete {
+		t.Due = card.Due
+	}
+	return t, "", nil
+}
+
+// Return moves the card with ID cardID to the bottom of d's list, if Find
+// finds it on the list with ID from, and d's list is still open. If not, it
+// is left alone, and why says why.
+func (c *Cache) Return(ctx context.Context, cardID, from string, d Destination) (why string, err error) {
+	t, why, err := c.Find(ctx, cardID, from)
+	if why != "" || err != nil {
+		return why, err
 	}
 	boards, err := c.Boards(ctx)
 	if err != nil {
 		return "", err
 	}
-	open := slices.ContainsFunc(boards, func(b Board) bool {
-		return b.ID == d.BoardID && slices.ContainsFunc(b.Lists, func(l List) bool { return l.ID == d.ListID })
-	})
-	if !open {
+	if !IsOpen(boards, d) {
 		return "that list is no longer open", nil
 	}
-	t := Task{Title: card.Name, CardID: cardID}
-	if !card.DueComplete {
-		t.Due = card.Due
-	}
 	return "", c.Move(ctx, t, d)
+}
+
+// IsOpen reports whether d is one of boards' lists.
+func IsOpen(boards []Board, d Destination) bool {
+	return slices.ContainsFunc(boards, func(b Board) bool {
+		return b.ID == d.BoardID && slices.ContainsFunc(b.Lists, func(l List) bool { return l.ID == d.ListID })
+	})
+}
+
+// Shelve archives t's card as it is, unlike Archive, as its task is not
+// finished, but kept somewhere else. The task leaves the cache at once.
+func (c *Cache) Shelve(ctx context.Context, t Task) error {
+	client, err := c.client()
+	if err != nil {
+		return err
+	}
+	if err := client.shelveCard(ctx, t.CardID); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snap.Tasks = slices.DeleteFunc(c.snap.Tasks, func(x Task) bool { return x.CardID == t.CardID })
+	c.changed()
+	return nil
+}
+
+// Place puts a task titled title, due at due (zero for no due date), at the
+// bottom of d's list, returning its card's ID: the card with ID cardID,
+// shelved before, with all it holds, or with "", or if that is gone, a new
+// one. A card due the same day keeps its time of day, and with no due date
+// given, one marked complete keeps its own. Its notes are changed to notes,
+// or with nil left alone.
+func (c *Cache) Place(ctx context.Context, cardID, title string, notes *string, due time.Time, d Destination) (string, error) {
+	cfg, err := c.loadConfig()
+	if err != nil {
+		return "", err
+	}
+	client, err := newTrelloClient(cfg)
+	if err != nil {
+		return "", err
+	}
+	if cardID != "" {
+		card, err := client.card(ctx, cardID)
+		switch {
+		case errors.Is(err, errNotFound):
+			cardID = ""
+		case err != nil:
+			return "", err
+		default:
+			setDue := false
+			switch {
+			case due.IsZero():
+				setDue = !card.Due.IsZero() && !card.DueComplete
+			case card.DueComplete || card.Due.In(due.Location()).Format(time.DateOnly) != due.Format(time.DateOnly):
+				setDue = true
+			default:
+				due = card.Due
+			}
+			// Before it is moved, so that if they are refused, nothing is.
+			if notes != nil {
+				if err := client.setCardNotes(ctx, cardID, card.Desc, *notes); err != nil {
+					return "", err
+				}
+			}
+			if err := client.reopenCard(ctx, cardID, title, setDue, due, d); err != nil {
+				return "", err
+			}
+		}
+	}
+	if cardID == "" {
+		text := ""
+		if notes != nil {
+			text = *notes
+		}
+		if cardID, err = client.createCard(ctx, d.ListID, title, text, due); err != nil {
+			return "", err
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.added(cfg, Task{Title: title, CardID: cardID, Due: due}, d)
+	return cardID, nil
+}
+
+// added puts t, added to the bottom of d's list, in the cache, if that is
+// one of the lists tasks are read from, returning its number, or 0 if not.
+// c.mu must be held.
+func (c *Cache) added(cfg Config, t Task, d Destination) int {
+	defer c.changed()
+	order := slices.IndexFunc(cfg.Lists, func(l Destination) bool { return l.ListID == d.ListID })
+	if order < 0 {
+		return 0
+	}
+	at := c.after(cfg.Lists, order)
+	t.Dest, t.Tags = cfg.Lists[order], cfg.Lists[order].tags()
+	c.snap.Tasks = slices.Insert(c.snap.Tasks, at, t)
+	return at + 1
 }
 
 // after is where a task added to the bottom of lists[order] goes among the
@@ -411,22 +546,14 @@ func (c *Cache) Add(ctx context.Context, title string, due time.Time, d Destinat
 	if err != nil {
 		return 0, err
 	}
-	cardID, err := client.createCard(ctx, d.ListID, title, due)
+	cardID, err := client.createCard(ctx, d.ListID, title, "", due)
 	if err != nil {
 		return 0, err
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	order := slices.IndexFunc(cfg.Lists, func(l Destination) bool { return l.ListID == d.ListID })
-	if order < 0 {
-		c.changed()
-		return 0, nil
-	}
-	at := c.after(cfg.Lists, order)
-	c.snap.Tasks = slices.Insert(c.snap.Tasks, at, Task{Title: title, Tags: cfg.Lists[order].tags(), CardID: cardID, Dest: cfg.Lists[order], Due: due})
-	c.changed()
-	return at + 1, nil
+	return c.added(cfg, Task{Title: title, CardID: cardID, Due: due}, d), nil
 }
 
 // Rename renames t's card title. In the cache, t takes the title at once.
@@ -468,6 +595,24 @@ func (c *Cache) SetDue(ctx context.Context, t Task, due time.Time) error {
 	}
 	c.changed()
 	return nil
+}
+
+// SetNotes changes the notes of t's card, if they are still was, or
+// whatever they are if was is nil. If they are not, the error is
+// tasklist.ErrNotesChanged.
+func (c *Cache) SetNotes(ctx context.Context, t Task, was *string, notes string) error {
+	client, err := c.client()
+	if err != nil {
+		return err
+	}
+	card, err := client.card(ctx, t.CardID)
+	if err != nil {
+		return err
+	}
+	if was != nil && card.Desc != *was {
+		return tasklist.ErrNotesChanged
+	}
+	return client.setCardNotes(ctx, t.CardID, card.Desc, notes)
 }
 
 // Reposition moves t's card within its list to pos: "top", "bottom", or a

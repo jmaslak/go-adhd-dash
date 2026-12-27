@@ -24,8 +24,8 @@ type TaskDetailer interface {
 
 // The task details screen (PF1 on a task screen): a task's card: its
 // title, typed over to rename it, its list, its due date, typed over to
-// change it, then, only to look at, its labels, notes, checklists and
-// comments, a page at a time, from the
+// change it, then, only to look at, its labels, notes (PF4 edits them),
+// checklists and comments, a page at a time, from the
 // heading down to above the message row. The title is an input field of
 // as many rows as it needs, up to detailsTitleMaxRows, on the first page.
 const (
@@ -134,7 +134,7 @@ func (d *taskDetailsState) detailLines(width, titleRows int, now time.Time) []li
 	}
 
 	blank()
-	heading("Notes")
+	heading("Notes (PF4 edits them)")
 	if strings.TrimSpace(det.Notes) == "" {
 		add(go3270.Field{Content: "  No notes.", Color: go3270.Blue})
 	} else {
@@ -272,6 +272,9 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 	}
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: message, Color: color, Intense: d.isError}})...)
 	help := "PF3=Back Enter=Save"
+	if d.err == nil {
+		help += " PF4=Notes"
+	}
 	if d.task.Back != nil && d.err == nil {
 		help += " PF6=Stay"
 	}

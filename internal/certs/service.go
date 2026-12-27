@@ -40,6 +40,9 @@ type ServiceConfig struct {
 	// answered, and browsers sent to HTTPS (0: nowhere).
 	HTTPSPort, ACMEPort int
 	Web                 http.Handler
+	// LogRequests, if not nil, wraps the ACME port's handler, to log the
+	// requests to it. Web is served as it is.
+	LogRequests func(http.Handler) http.Handler
 	// Logf logs what the service does; log.Printf if nil.
 	Logf func(string, ...any)
 	// OnChange, if not nil, is called after SetDomain changes the domain.
@@ -191,7 +194,11 @@ func (s *Service) start() error {
 		ports = append(ports, port{s.c.HTTPSPort, s.c.Web, s.c.Manager.HTTPSConfig()})
 	}
 	if s.c.ACMEPort != 0 {
-		ports = append(ports, port{s.c.ACMEPort, s.c.Manager.HTTPHandler(redirectPort), nil})
+		h := s.c.Manager.HTTPHandler(redirectPort)
+		if s.c.LogRequests != nil {
+			h = s.c.LogRequests(h)
+		}
+		ports = append(ports, port{s.c.ACMEPort, h, nil})
 	}
 	var lns []net.Listener
 	for _, p := range ports {

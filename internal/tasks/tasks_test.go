@@ -712,3 +712,37 @@ func TestCacheDue(t *testing.T) {
 		t.Error("setting a due date with Trello failing succeeded")
 	}
 }
+
+// TestCacheWait checks that waiting leaves the tasks read, or gives up with
+// its context, and that a fetch that fails is not waited on again.
+func TestCacheWait(t *testing.T) {
+	f := newFakeTrello()
+	clock := time.Date(2026, 9, 29, 10, 0, 0, 0, time.UTC)
+	c := newTestCache(t, f, &clock)
+	ctx := context.Background()
+	if err := c.Wait(ctx); err != nil || len(c.Snapshot().Tasks) == 0 {
+		t.Errorf("waited, %v, for %+v", err, c.Snapshot())
+	}
+	n := f.fetchCount()
+	if err := c.Wait(ctx); err != nil || f.fetchCount() != n {
+		t.Errorf("fetched again while fresh: %v", err)
+	}
+
+	clock = clock.Add(time.Hour)
+	hold := make(chan struct{})
+	f.setHold(hold)
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if err := c.Wait(short); err == nil {
+		t.Error("did not give up")
+	}
+	close(hold)
+	f.setHold(nil)
+	c.fetches.Wait()
+
+	clock = clock.Add(time.Hour)
+	f.setFail(true)
+	if err := c.Wait(ctx); err != nil || c.Snapshot().Err == nil {
+		t.Errorf("a failed fetch: %v, %v", err, c.Snapshot().Err)
+	}
+}

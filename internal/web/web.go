@@ -11,6 +11,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"html/template"
 	"log"
 	"net/http"
@@ -33,13 +34,17 @@ const AppName = "exec-3270"
 const TerminalPath = "3270/"
 
 // Updated is when the privacy policy and terms last changed.
-const Updated = "October 4, 2026"
+const Updated = "December 27, 2026"
 
 // Server serves the site. The settings, the Google client and the users are
 // read from Users at each request, so that a change an admin makes shows at
 // once.
 type Server struct {
 	Users *users.Store
+
+	// Tasks is a user's current tasks, or with all, every one, for the API to give as JSON (see
+	// serveAPI); nil for no API.
+	Tasks func(ctx context.Context, u users.User, all bool) any
 
 	// Audit records sign-ins and sign-outs; nil for none.
 	Audit *audit.Log
@@ -128,8 +133,9 @@ func render(w http.ResponseWriter, r *http.Request, tmpl *template.Template, p p
 }
 
 // ServeHTTP serves the home page at /, the privacy policy at /privacy and
-// the terms at /terms, to GET and HEAD only, and the sign-in and connect
-// pages under /google (see serveGoogle).
+// the terms at /terms, and users' tasks under /api (see serveAPI), to GET
+// and HEAD only, and the sign-in and connect pages under /google and
+// /trello (see serveConnect).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Content-Security-Policy", csp(false))
@@ -153,6 +159,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		header.Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if strings.HasPrefix(path, apiPrefix) {
+		s.serveAPI(w, r, path)
 		return
 	}
 
@@ -347,13 +358,17 @@ names, and the short names you gave them. See below.</li>
 <li><strong>Your Trello link, if you make one.</strong> The token Trello
 issues, your Trello user name, the lists you chose, their boards' and their
 names, and the tags you gave them. See below.</li>
+<li><strong>Your API key, if you make one.</strong> A one-way hash of it; the
+key itself is not stored. See below.</li>
 <li><strong>Chat messages.</strong> Each message, with your user name and the
 time. Messages are kept in memory only: the newest thousand, until an
 administrator clears them or the server restarts.</li>
 <li><strong>Records of use.</strong> When you sign in and out, failed sign-in
 attempts (with the name tried), and when a session ends and why, each with the
 terminal's name (or, on this web site, that it was here), the IP address it
-came from and the time. While you are connected,
+came from and the time. For each request to these web pages or with an API key:
+the IP address it came from, the time, the page asked for, how it was answered,
+and whose API key it was, but not the key. While you are connected,
 administrators can also see which screen you are on and how long since you
 last pressed a key.</li>
 </ul>
@@ -403,19 +418,33 @@ choose which to show; to read the cards on the lists you chose, to show them
 to you as your tasks, and on any other list you ask to view, to show them to
 you; to read a card's notes, checklists and comments when you ask to see
 them, to show them to you; and, when you add, change, move or finish a task on the terminal, to
-add that card, to rename it or change its place on its list, to
-move it to the list you pick (on any of your boards), or to mark it done and
-archive it. Cards are held in memory
-while you are using the service, refreshed every quarter of an hour, never
-written to disk, never shown to other users, and never used for anything
-else.</p>
+add that card, to rename it, change its notes or change its place on its list, to
+move it to the list you pick (on any of your boards), to archive it when you
+move it to a tasklist here, or to mark it done and archive it. Cards moved to a
+temporary list are moved back at midnight. Cards are held in memory
+while you are using the service, refreshed every quarter of an hour. They are
+not written to disk, except the title, due date and notes of a card you move to a
+tasklist here, and, while you have a temporary Trello list, which list each
+card is on, to know where to move it back to. They are never shown to other users, and never used for anything
+else, unless you make an API key (see below).</p>
 <p>You can unlink your Trello account at any time on the
 <code>settings</code> screen on the dashboard: your token and choices are
 deleted, and Trello is asked to withdraw the token. You can also withdraw it
 yourself in your Trello account's settings, under applications.</p>
 
+<h2>Your API key</h2>
+<p>You can make an API key, on the <code>settings</code> screen, to let
+another program, such as an AI assistant, read your tasks: their
+titles, the lists they are on, and when they are due, including those from
+Trello. It cannot read your calendar, your checklists or anything else, nor
+change anything. {{.AppName}} gives your tasks to anyone who has the address
+with your key in it, so give it only to those you trust with them; what they
+do with your tasks is up to them and their own policies. You can replace or
+remove the key at any time, and the old address then stops working.</p>
+
 <h2>Who can see it</h2>
-<p>Your checklists, calendar and tasks are shown only to you. Chat messages are seen
+<p>Your checklists, calendar and tasks are shown only to you, and your tasks to
+those you give your API key's address. Chat messages are seen
 by everyone signed in. {{.Organization}}'s administrators of this service can
 see the accounts, the records of use and the sessions connected (but not your calendar), and those who run the
 server can read the files it keeps. Google user data is not shared with,
@@ -437,8 +466,8 @@ ordinary access logs.</p>
 
 <h2>How long it is kept</h2>
 <ul>
-<li>Your account, checklists, Google connection and Trello link: until your
-account is deleted. Deleting it deletes your checklists, your Google
+<li>Your account, checklists, Google connection, Trello link and API key: until
+your account is deleted. Deleting it deletes your checklists, your Google
 connection and your Trello link, and asks Google and Trello to withdraw the
 authorization and token.</li>
 <li>Chat messages: until cleared, or the server restarts.</li>

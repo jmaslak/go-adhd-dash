@@ -4,6 +4,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,11 +42,14 @@ const listSelField = "dest:"
 // task list is, each with a selection field, for picking one: where to move
 // tasks to, or which list to view.
 type listPicker struct {
-	// dests are every open list on every board, in Trello's order, each
-	// with its tag if its tasks are read; loadErr is why there are none, or
+	// dests are every open list on every board, sorted (see compareDests),
+	// each with its tag if its tasks are read; loadErr is why there are none, or
 	// why some are missing.
 	dests   []tasks.Destination
 	loadErr error
+
+	// shown are the IDs of those whose tasks are on the task screen.
+	shown map[string]bool
 
 	page   int
 	picked string // the list ID selected; "" for none
@@ -59,6 +63,10 @@ func loadListPicker(src ListSource) listPicker {
 	boards, err := src.Boards(ctx)
 	p.loadErr = err
 	shown, _ := src.Destinations() // only for their tags, and which are temporary
+	p.shown = map[string]bool{}
+	for _, d := range shown {
+		p.shown[d.ListID] = true
+	}
 	for _, b := range boards {
 		for _, l := range b.Lists {
 			d := tasks.Destination{BoardID: b.ID, Board: b.Name, ListID: l.ID, List: l.Name, Temporary: l.Temporary}
@@ -68,10 +76,23 @@ func loadListPicker(src ListSource) listPicker {
 			p.dests = append(p.dests, d)
 		}
 	}
+	slices.SortStableFunc(p.dests, compareDests)
 	if len(p.dests) == 0 && p.loadErr == nil {
 		p.loadErr = errors.New("there are no open Trello lists")
 	}
 	return p
+}
+
+// compareDests orders the lists to pick from: those with a tag, which are
+// the ones used most, then the rest, each by name as shown, in any case.
+func compareDests(a, b tasks.Destination) int {
+	if (a.Tag != "") != (b.Tag != "") {
+		if a.Tag != "" {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(strings.ToLower(a.String()), strings.ToLower(b.String()))
 }
 
 // listSelName is the name of d's selection field.
@@ -115,7 +136,7 @@ func (p *listPicker) build(rows, cols int, heading string) (screen go3270.Screen
 	}
 	if len(pageDests) > 0 {
 		// As on the task list, underlined to the first row's attribute byte.
-		const headings = "S Board / List [tag, if its tasks are shown]"
+		const headings = "S Tasklist, or Board / List [tag, if its tasks are shown]"
 		screen = append(screen, go3270.Field{
 			Row: taskColumnRow, Col: 0, Color: go3270.Turquoise, Highlighting: go3270.Underscore,
 			Content: headings + strings.Repeat(" ", max(cols-1-len(headings), 0)),

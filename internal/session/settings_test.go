@@ -53,6 +53,7 @@ func TestSettingsScreen(t *testing.T) {
 		{go3270.AIDEnter, "3", "trello", false, false},
 		{go3270.AIDEnter, "", "", false, false},
 		{go3270.AIDEnter, "7", "tasklists", false, false},
+		{go3270.AIDEnter, "8", "apikey", false, false},
 		{go3270.AIDEnter, "9", "", false, true},
 		{go3270.AIDPF4, "1", "", false, false},
 	} {
