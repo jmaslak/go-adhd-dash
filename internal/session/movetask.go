@@ -92,6 +92,10 @@ func buildMoveConfirm(rows, cols int, now time.Time, m *moveTaskState) go3270.Sc
 		{Content: d.String() + "?", Color: go3270.White, Intense: true},
 	})...)
 
+	if d.Temporary {
+		screen = append(screen, placeLine(taskHeaderRow+1, cols, line{{Content: "That list is temporary: at midnight, they go back to where they were.", Color: go3270.Yellow}})...)
+	}
+
 	// The tasks run from below the heading to above the note.
 	limit := max(rows-3-(taskHeaderRow+2), 1)
 	shown := m.moving

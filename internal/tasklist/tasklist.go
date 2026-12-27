@@ -6,6 +6,7 @@
 package tasklist
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,11 @@ type Entry struct {
 
 	// Due is the day it is due, yyyy-mm-dd; "" for no due date.
 	Due string `json:"due,omitempty"`
+
+	// ReturnTo is the name of the tasklist it goes back to at the start of
+	// the day ReturnOn, yyyy-mm-dd; both "" for none.
+	ReturnTo string `json:"return_to,omitempty"`
+	ReturnOn string `json:"return_on,omitempty"`
 }
 
 // List is one tasklist.
@@ -43,6 +49,9 @@ type List struct {
 
 	// Shown is whether its tasks are on the task screen and dashboard.
 	Shown bool
+
+	// Temporary is whether tasks moved to it go back at midnight.
+	Temporary bool
 }
 
 // file is a user's file. Tasklists were once called categories, and still
@@ -53,6 +62,7 @@ type file struct {
 	Categories []string          `json:"categories"`
 	Hidden     []string          `json:"hidden,omitempty"`
 	Tags       map[string]string `json:"tags,omitempty"` // by list name
+	Temporary  []string          `json:"temporary,omitempty"`
 	LastID     int               `json:"last_id"`
 	Entries    []Entry           `json:"entries"`
 }
@@ -143,7 +153,7 @@ func readFile(path string) (file, error) {
 func (f file) lists() []List {
 	out := make([]List, len(f.Categories))
 	for i, name := range f.Categories {
-		out[i] = List{Name: name, Tag: f.Tags[name], Shown: !slices.Contains(f.Hidden, name)}
+		out[i] = List{Name: name, Tag: f.Tags[name], Shown: !slices.Contains(f.Hidden, name), Temporary: slices.Contains(f.Temporary, name)}
 	}
 	return out
 }
@@ -167,7 +177,7 @@ func (s *Store) SetLists(owner int, original, edited []List) error {
 		if !slices.Equal(original, f.lists()) {
 			return errors.New("tasklists changed in another session, reopen this page")
 		}
-		var names, hidden []string
+		var names, hidden, temporary []string
 		tags := make(map[string]string)
 		renamed := make(map[string]string)
 		for i, value := range edited {
@@ -189,6 +199,9 @@ func (s *Store) SetLists(owner int, original, edited []List) error {
 			if !value.Shown {
 				hidden = append(hidden, name)
 			}
+			if value.Temporary {
+				temporary = append(temporary, name)
+			}
 			if i < len(original) {
 				renamed[original[i].Name] = name
 			}
@@ -202,8 +215,14 @@ func (s *Store) SetLists(owner int, original, edited []List) error {
 				return fmt.Errorf("move the tasks in %q before removing it", e.List)
 			}
 			f.Entries[i].List = name
+			if e.ReturnTo == "" {
+				continue
+			}
+			if f.Entries[i].ReturnTo = renamed[e.ReturnTo]; f.Entries[i].ReturnTo == "" {
+				return fmt.Errorf("%q goes back to %q at midnight; have it stay before removing that", e.Title, e.ReturnTo)
+			}
 		}
-		f.Hidden, f.Tags = hidden, tags
+		f.Hidden, f.Tags, f.Temporary = hidden, tags, temporary
 		f.Categories = names
 		return nil
 	})
@@ -264,29 +283,88 @@ func (s *Store) Delete(owner, id int) error {
 }
 
 // Move moves the entry with ID id to list, before the entry there with ID
-// before, or at the end for zero.
-func (s *Store) Move(owner, id int, list string, before int) error {
+// before, or at the end for zero. Moved to a temporary list from another,
+// it goes back at the start of the day until, yyyy-mm-dd, to the list it was
+// on, or if it was to go back already, to where that was.
+func (s *Store) Move(owner, id int, list string, before int, until string) error {
 	return s.update(owner, func(f *file) error {
-		if !slices.Contains(f.Categories, list) {
-			return errors.New("unknown tasklist")
+		if !slices.Contains(f.Temporary, list) {
+			until = ""
 		}
+		return f.move(id, list, before, until)
+	})
+}
+
+// CancelReturn has the entry with ID id stay on the list it is on.
+func (s *Store) CancelReturn(owner, id int) error {
+	return s.update(owner, func(f *file) error {
 		i, err := f.index(id)
 		if err != nil {
 			return err
 		}
-		e := f.Entries[i]
-		e.List = list
-		f.Entries = slices.Delete(f.Entries, i, i+1)
-		at := len(f.Entries)
-		if before != 0 {
-			at, err = f.index(before)
-			if err != nil || f.Entries[at].List != list {
-				return errors.New("task list changed")
-			}
-		}
-		f.Entries = slices.Insert(f.Entries, at, e)
+		f.Entries[i].ReturnTo, f.Entries[i].ReturnOn = "", ""
 		return nil
 	})
+}
+
+// ReturnDue moves each of owner's entries due to go back by today,
+// yyyy-mm-dd, to the end of the list it goes back to, returning them.
+func (s *Store) ReturnDue(owner int, today string) ([]Entry, error) {
+	due := func(e Entry) bool { return e.ReturnTo != "" && e.ReturnOn <= today }
+	// Most often there are none, and nothing to write.
+	if _, entries, err := s.Load(owner); err != nil || !slices.ContainsFunc(entries, due) {
+		return nil, err
+	}
+	var moved []Entry
+	err := s.update(owner, func(f *file) error {
+		for _, e := range slices.Clone(f.Entries) {
+			if !due(e) {
+				continue
+			}
+			if err := f.move(e.ID, e.ReturnTo, 0, ""); err != nil {
+				return err
+			}
+			moved = append(moved, f.Entries[len(f.Entries)-1])
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return moved, nil
+}
+
+// move moves the entry with ID id to list, before the entry there with ID
+// before, or at the end for zero. On another list than it was, it goes back
+// on the day until, or with until "", nowhere; on the same one, where it
+// goes back to is kept.
+func (f *file) move(id int, list string, before int, until string) error {
+	if !slices.Contains(f.Categories, list) {
+		return errors.New("unknown tasklist")
+	}
+	i, err := f.index(id)
+	if err != nil {
+		return err
+	}
+	e := f.Entries[i]
+	if list != e.List {
+		home := cmp.Or(e.ReturnTo, e.List)
+		e.ReturnTo, e.ReturnOn = "", ""
+		if until != "" && home != list {
+			e.ReturnTo, e.ReturnOn = home, until
+		}
+	}
+	e.List = list
+	f.Entries = slices.Delete(f.Entries, i, i+1)
+	at := len(f.Entries)
+	if before != 0 {
+		at, err = f.index(before)
+		if err != nil || f.Entries[at].List != list {
+			return errors.New("task list changed")
+		}
+	}
+	f.Entries = slices.Insert(f.Entries, at, e)
+	return nil
 }
 
 // RemoveOwned removes the file of every user gone says is gone, reporting

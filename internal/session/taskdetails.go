@@ -126,6 +126,9 @@ func (d *taskDetailsState) detailLines(width, titleRows int, now time.Time) []li
 		return out
 	}
 	out = append(out, nil)
+	if t.Back != nil {
+		out = append(out, backLine(*t.Back))
+	}
 	if len(det.Labels) > 0 {
 		text("Labels: "+strings.Join(det.Labels, ", "), 0, go3270.Pink, false)
 	}
@@ -269,6 +272,9 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 	}
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: message, Color: color, Intense: d.isError}})...)
 	help := "PF3=Back Enter=Save"
+	if d.task.Back != nil && d.err == nil {
+		help += " PF6=Stay"
+	}
 	if totalPages > 1 {
 		help += " PF7=Up PF8=Down"
 	}
@@ -278,7 +284,8 @@ func buildTaskDetails(rows, cols int, now time.Time, d *taskDetailsState) (scree
 
 // handle acts on a key on the task details, returning whether to go back
 // to the task screen. Enter saves the title and due date typed over, if
-// any, through src, the date in loc; PF7 and PF8 page, keeping it typed; PF3 goes back, a
+// any, through src, the date in loc; PF6 has a task going back to another
+// list at midnight stay; PF7 and PF8 page, keeping it typed; PF3 goes back, a
 // second time with either typed and not saved, which is then dropped.
 func (d *taskDetailsState) handle(resp go3270.Response, src TaskSource, loc *time.Location, logf func(string, ...any)) (back bool) {
 	d.message, d.isError, d.cursorOnDue = "", false, false
@@ -308,6 +315,8 @@ func (d *taskDetailsState) handle(resp go3270.Response, src TaskSource, loc *tim
 		}
 		d.typed, d.typedDue = nil, nil
 		return true
+	case go3270.AIDPF6:
+		d.stay(src, logf)
 	case go3270.AIDPF7:
 		d.page = max(d.page-1, 0)
 	case go3270.AIDPF8:
@@ -354,6 +363,26 @@ func (d *taskDetailsState) rename(src TaskSource, logf func(string, ...any)) {
 	logf("renamed task %q to %q", d.task.Title, title)
 	d.task.Title, d.details.Title, d.typed = title, title, nil
 	d.message = fmt.Sprintf("Renamed to %q.", title)
+}
+
+// stay has the task stay on its list, rather than go back at midnight.
+func (d *taskDetailsState) stay(src TaskSource, logf func(string, ...any)) {
+	if d.task.Back == nil {
+		return
+	}
+	r, ok := src.(TaskReturner)
+	if !ok {
+		d.message, d.isError = upperFirst(errNoReturns.Error())+".", true
+		return
+	}
+	if err := r.CancelReturn(d.task); err != nil {
+		logf("having task %q stay: %v", d.task.Title, err)
+		d.message, d.isError = "Could not have it stay: "+err.Error()+".", true
+		return
+	}
+	logf("had task %q stay on %s", d.task.Title, d.task.Dest)
+	d.task.Back = nil
+	d.message = "It stays on this list."
 }
 
 // parseTypedDue is the due date typed over the card's, in loc, keeping the

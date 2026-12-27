@@ -27,6 +27,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/busy"
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
@@ -83,6 +84,10 @@ type Config struct {
 
 	// Tasklists keeps each user's own lists of one-time tasks; nil for none.
 	Tasklists *tasklist.Store
+
+	// Returns keeps which Trello cards go back to another list at midnight;
+	// nil for none. RunReturns moves them.
+	Returns *returns.Store
 
 	// Shutdown stops the server from the admin menu; nil when it cannot be
 	// stopped from there.
@@ -841,6 +846,12 @@ func Handle(rawConn net.Conn, cfg Config) {
 					tp.view.stale = true
 				}
 				tp.message, tp.isError = "Saved the task.", false
+			} else if resp.AID == go3270.AIDPF6 {
+				lt.keepTyped(resp.Values)
+				lt.stay(cfg.Tasklists, user.ID, logf)
+				if tp.view != nil {
+					tp.view.stale = true
+				}
 			}
 		case modeAddTask:
 			if leave, added := at.handle(resp, tp.adder(cfg.screenBackend(user)), userNow().Location()); leave {
@@ -861,7 +872,7 @@ func Handle(rawConn net.Conn, cfg Config) {
 			case action == adminUsers && cfg.Users == nil:
 				message = "There is no user database."
 			case action == adminUsers:
-				mode, us = modeUsers, usersState{checklists: cfg.Checklists, timers: cfg.Timers, recurring: cfg.Recurring, tasklists: cfg.Tasklists, trelloBaseURL: cfg.TrelloBaseURL}
+				mode, us = modeUsers, usersState{checklists: cfg.Checklists, timers: cfg.Timers, recurring: cfg.Recurring, tasklists: cfg.Tasklists, returns: cfg.Returns, trelloBaseURL: cfg.TrelloBaseURL}
 			case action == adminGoogleClient && cfg.Users == nil:
 				message = "There is no user database to keep a Google client in."
 			case action == adminGoogleClient:

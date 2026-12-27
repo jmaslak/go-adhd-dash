@@ -51,6 +51,7 @@ type card struct {
 	dueComplete    bool
 	desc           string
 	due            time.Time // zero for none
+	active         time.Time // when it was last changed
 	labels         []string
 	checklists     []checklist
 	comments       []comment // newest first
@@ -84,6 +85,9 @@ type Server struct {
 	nextID  int
 	started time.Time
 
+	// Now is the time, time.Now unless a test sets it.
+	Now func() time.Time
+
 	// Log, if set, is called with each request, its method and path.
 	Log func(format string, args ...any)
 }
@@ -104,7 +108,8 @@ var LinkedLists = []Linked{
 // New makes a fake with its boards and cards, the due dates on them
 // counted from now.
 func New(now time.Time) *Server {
-	s := &Server{started: now, nextID: 1}
+	s := &Server{started: now, nextID: 1, Now: func() time.Time { return now }}
+	defer func() { s.Now = time.Now }() // the cards made here are as old as the fake
 	s.boards = []board{
 		{"b-work", "Work", []list{{"l-today", "Today"}, {"l-week", "This week"}, {"l-waiting", "Waiting on"}}},
 		{"b-home", "Home", []list{{"l-inbox", "Inbox"}, {"l-errands", "Errands"}}},
@@ -193,7 +198,7 @@ func New(now time.Time) *Server {
 // addCard adds a card named name at the bottom of listID, returning it.
 // The caller holds s.mu, or s is not yet shared.
 func (s *Server) addCard(listID, name string) *card {
-	c := &card{id: fmt.Sprintf("card-%d", s.nextID), name: name, list: listID, pos: s.edge(listID, false) + 16384}
+	c := &card{id: fmt.Sprintf("card-%d", s.nextID), name: name, list: listID, pos: s.edge(listID, false) + 16384, active: s.Now()}
 	s.nextID++
 	s.cards = append(s.cards, c)
 	return c
@@ -247,10 +252,12 @@ type wireCard struct {
 
 	Due         *time.Time `json:"due"` // null for none
 	DueComplete bool       `json:"dueComplete"`
+
+	DateLastActivity time.Time `json:"dateLastActivity"`
 }
 
 func (c *card) wire() wireCard {
-	w := wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed, DueComplete: c.dueComplete}
+	w := wireCard{ID: c.id, Name: c.name, IDList: c.list, Pos: c.pos, Closed: c.closed, DueComplete: c.dueComplete, DateLastActivity: c.active.UTC()}
 	if due := c.due.UTC(); !c.due.IsZero() {
 		w.Due = &due
 	}
@@ -334,6 +341,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		reply(out)
 
+	case r.Method == http.MethodGet && strings.HasPrefix(p, "/1/boards/") && strings.HasSuffix(p, "/cards"):
+		boardID := strings.TrimSuffix(strings.TrimPrefix(p, "/1/boards/"), "/cards")
+		if !slices.ContainsFunc(s.boards, func(b board) bool { return b.id == boardID }) {
+			notFound()
+			return
+		}
+		out := []wireCard{}
+		for _, c := range s.cards {
+			if s.boardOf(c.list) == boardID && !c.closed {
+				out = append(out, c.wire())
+			}
+		}
+		reply(out)
+
 	case r.Method == http.MethodPost && p == "/1/cards":
 		listID, name := q.Get("idList"), q.Get("name")
 		if s.boardOf(listID) == "" || name == "" {
@@ -402,6 +423,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Has("dueComplete") {
 			c.dueComplete = q.Get("dueComplete") == "true"
 		}
+		c.active = s.Now()
 		reply(c.wire())
 
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/1/cards/"):
@@ -421,6 +443,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) details(c *card) map[string]any {
 	out := map[string]any{
 		"id": c.id, "name": c.name, "desc": c.desc, "dueComplete": c.dueComplete,
+		"idList": c.list, "closed": c.closed,
 	}
 	if !c.due.IsZero() {
 		out["due"] = c.due.UTC().Format(time.RFC3339)

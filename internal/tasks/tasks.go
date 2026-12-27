@@ -11,6 +11,8 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -24,6 +26,10 @@ type Destination struct {
 	BoardID, Board string
 	ListID, List   string
 	Tag            string
+
+	// Temporary is set for a list whose tasks moved to it go back at
+	// midnight to where they were. The cache does nothing about it.
+	Temporary bool
 }
 
 // String names d as "board / list".
@@ -65,6 +71,10 @@ type Task struct {
 	// Due is when the task is due; zero for no due date, or for a card's
 	// marked complete.
 	Due time.Time
+
+	// Back is the list the task goes back to at midnight; nil for none.
+	// The cache does not know it.
+	Back *Destination
 
 	// Pos is the card's position on its list, as Trello orders them.
 	Pos float64
@@ -251,6 +261,56 @@ func (c *Cache) Cards(ctx context.Context, d Destination) ([]Task, error) {
 	return fetchTasks(ctx, client, []Destination{d})
 }
 
+// Placed is an open card, and the list it is on.
+type Placed struct {
+	CardID string
+	On     Destination
+
+	// Active is when it was last changed, such as by being moved.
+	Active time.Time
+}
+
+// Everywhere reads every open card on every open list of the boards the
+// user's token can see, a request for each board, and the IDs of those
+// lists. A card on a list tasks are read from has that list as configured.
+// Nothing is cached.
+func (c *Cache) Everywhere(ctx context.Context) ([]Placed, map[string]bool, error) {
+	cfg, err := c.loadConfig()
+	if err != nil {
+		return nil, nil, err
+	}
+	client, err := newTrelloClient(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	boards, err := Boards(ctx, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	var out []Placed
+	open := map[string]bool{}
+	for _, b := range boards {
+		on := map[string]Destination{}
+		for _, l := range b.Lists {
+			d := Destination{BoardID: b.ID, Board: b.Name, ListID: l.ID, List: l.Name}
+			if i := slices.IndexFunc(cfg.Lists, func(x Destination) bool { return x.ListID == l.ID }); i >= 0 {
+				d.Tag, d.Temporary = cfg.Lists[i].Tag, cfg.Lists[i].Temporary
+			}
+			on[l.ID], open[l.ID] = d, true
+		}
+		cards, err := client.get(ctx, "1/boards/"+url.PathEscape(b.ID)+"/cards", "idList,closed,dateLastActivity")
+		if err != nil {
+			return nil, nil, fmt.Errorf("the board %s: %w", b.Name, err)
+		}
+		for _, card := range cards {
+			if d, ok := on[card.IDList]; ok && !card.Closed {
+				out = append(out, Placed{CardID: card.ID, On: d, Active: card.Active})
+			}
+		}
+	}
+	return out, open, nil
+}
+
 // Details reads a card's details, to look at. Nothing is cached.
 func (c *Cache) Details(ctx context.Context, cardID string) (Details, error) {
 	client, err := c.client()
@@ -287,6 +347,42 @@ func (c *Cache) Move(ctx context.Context, t Task, d Destination) error {
 	}
 	c.changed()
 	return nil
+}
+
+// Return moves the card with ID cardID to the bottom of d's list, if it is
+// still open, and still on the list with ID from, and d's list is still
+// open. If not, it is left alone, and why says why.
+func (c *Cache) Return(ctx context.Context, cardID, from string, d Destination) (why string, err error) {
+	client, err := c.client()
+	if err != nil {
+		return "", err
+	}
+	card, err := client.card(ctx, cardID)
+	switch {
+	case errors.Is(err, errNotFound):
+		return "it is no longer there", nil
+	case err != nil:
+		return "", err
+	case card.Closed:
+		return "it is completed", nil
+	case card.IDList != from:
+		return "it has been moved since", nil
+	}
+	boards, err := c.Boards(ctx)
+	if err != nil {
+		return "", err
+	}
+	open := slices.ContainsFunc(boards, func(b Board) bool {
+		return b.ID == d.BoardID && slices.ContainsFunc(b.Lists, func(l List) bool { return l.ID == d.ListID })
+	})
+	if !open {
+		return "that list is no longer open", nil
+	}
+	t := Task{Title: card.Name, CardID: cardID}
+	if !card.DueComplete {
+		t.Due = card.Due
+	}
+	return "", c.Move(ctx, t, d)
 }
 
 // after is where a task added to the bottom of lists[order] goes among the

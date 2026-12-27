@@ -18,6 +18,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/google"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
@@ -108,6 +109,10 @@ type usersState struct {
 	// tasklists keeps the tasklists, a deleted user's deleted with them;
 	// nil for none.
 	tasklists *tasklist.Store
+
+	// returns keeps which cards go back at midnight, a deleted user's
+	// deleted with them; nil for none.
+	returns *returns.Store
 
 	// trelloBaseURL is the Trello API's address, for withdrawing a deleted
 	// user's token; "" for Trello's own.
@@ -629,6 +634,13 @@ func (u *usersState) commit(store *users.Store, e usersEdit, passwordFor int, ha
 		case n > 0:
 			logf("removed %s of the removed users", countText(n, "tasklist task", 0, 1))
 			said = append(said, "Removed "+countText(n, "tasklist task", 0, 1)+".")
+		}
+	}
+	// And which of their cards were to go back, said only if they cannot be.
+	if u.returns != nil && len(r.removedIDs) > 0 {
+		if _, err := u.returns.RemoveOwned(func(owner int) bool { return slices.Contains(r.removedIDs, owner) }); err != nil {
+			logf("could not remove the removed users' returns: %v", err)
+			said = append(said, "Could not remove which of their cards go back: "+err.Error()+".")
 		}
 	}
 	// A user's Google calendar goes with them: the link was in their entry,

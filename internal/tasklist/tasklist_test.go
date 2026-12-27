@@ -144,3 +144,89 @@ func TestRemoveOwned(t *testing.T) {
 		t.Fatal(left, err)
 	}
 }
+
+// TestReturn checks tasks moved to a list until a day: they go back then,
+// and not before, unless moved again or told to stay.
+func TestReturn(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	lists := []List{{Name: "Inbox", Shown: true}, {Name: "Today", Shown: true, Temporary: true}, {Name: "Tonight", Temporary: true}, {Name: "Later", Shown: true}}
+	was, err := s.Lists(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetLists(1, was, lists); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"back", "moved", "stays", "still", "chain", "home"} {
+		if err := s.Save(1, Entry{Title: title, List: "Inbox"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []int{1, 2, 3, 5, 6} {
+		if err := s.Move(1, id, "Today", 0, "2026-12-30"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Move(1, 2, "Later", 0, "2026-12-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CancelReturn(1, 3); err != nil {
+		t.Fatal(err)
+	}
+	// Moved on to another temporary list, it goes back to the first; moved
+	// back by hand, nowhere more.
+	if err := s.Move(1, 5, "Tonight", 0, "2026-12-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Move(1, 6, "Inbox", 0, "2026-12-30"); err != nil {
+		t.Fatal(err)
+	}
+	// Moved within its list, and edited, it still goes back.
+	if err := s.Move(1, 1, "Today", 3, "2026-12-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(1, Entry{ID: 1, Title: "back again"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The list it goes back to can be renamed, but not removed.
+	now, err := s.Lists(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Move(1, 4, "Later", 0, "2026-12-30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Move(1, 6, "Later", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s.SetLists(1, now, []List{{}, now[1], now[2], now[3]}) == nil {
+		t.Error("removed the list a task goes back to")
+	}
+	if err := s.SetLists(1, now, []List{{Name: "In", Shown: true}, now[1], now[2], now[3]}); err != nil {
+		t.Fatal(err)
+	}
+
+	if moved, err := s.ReturnDue(1, "2026-12-29"); len(moved) != 0 || err != nil {
+		t.Errorf("moved back early: %+v, %v", moved, err)
+	}
+	// Late, as after the server was down, is as good as on the day.
+	moved, err := s.ReturnDue(1, "2027-01-02")
+	if err != nil || len(moved) != 2 || moved[1].Title != "chain" || moved[1].List != "In" || moved[0].Title != "back again" || moved[0].List != "In" || moved[0].ReturnTo != "" || moved[0].ReturnOn != "" {
+		t.Errorf("moved back %+v, %v", moved, err)
+	}
+	if moved, err := s.ReturnDue(1, "2027-01-02"); len(moved) != 0 || err != nil {
+		t.Errorf("moved back twice: %+v, %v", moved, err)
+	}
+	_, entries, err := s.Load(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := map[int]string{}
+	for _, e := range entries {
+		on[e.ID] = e.List
+	}
+	if on[1] != "In" || on[2] != "Later" || on[3] != "Today" {
+		t.Errorf("tasks on %v", on)
+	}
+}

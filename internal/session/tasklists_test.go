@@ -308,7 +308,7 @@ func TestTasklistTags(t *testing.T) {
 		t.Errorf("a tag with a space: %s", text)
 	}
 	save(map[string]string{tasklistTagField(0): "in"})
-	if text := draw(); p.isError || !strings.Contains(text, "X in         Inbox") {
+	if text := draw(); p.isError || !strings.Contains(text, "X in           Inbox") {
 		t.Errorf("tagged: %s", text)
 	}
 	if got := prefix(); got != "[in]" {

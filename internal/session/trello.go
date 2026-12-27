@@ -26,17 +26,19 @@ import (
 // the API key every user links through.
 //
 // On the list of lists, each is a one-character field (X shows its cards),
-// its tag, and its board and name.
+// its tag, another (T makes it temporary), and its board and name.
 const (
 	tFirstRow   = 4
 	tTagCol     = 2 // the tag's attribute byte, after the X field
 	tTagWidth   = 10
-	tNameCol    = tTagCol + 1 + tTagWidth // the name's attribute byte
+	tTempCol    = tTagCol + 1 + tTagWidth // the T field's attribute byte
+	tNameCol    = tTempCol + 2            // the name's attribute byte
 	tSelField   = "tsel:"                 // then the list's index in trelloState's lists
 	tTagField   = "ttag:"
+	tTempField  = "ttemp:"
 	tKeyField   = "tkey"
 	tKeyLabel   = "API key ===>"
-	tChoosePrmt = "X shows a list's cards as your tasks; its tag goes in brackets before them."
+	tChoosePrmt = "X shows a list's cards as your tasks; T moves cards moved to it back nightly."
 )
 
 // tasksFor is the task cache for u's Trello lists, or nil when they have
@@ -58,7 +60,7 @@ func (cfg Config) tasksFor(u *users.User) *tasks.Cache {
 	link := list[i].Trello
 	tc := tasks.Config{APIKey: client.APIKey, Token: link.Token, BaseURL: cfg.TrelloBaseURL}
 	for _, l := range link.Lists {
-		tc.Lists = append(tc.Lists, tasks.Destination{BoardID: l.BoardID, Board: l.Board, ListID: l.ListID, List: l.List, Tag: l.Tag})
+		tc.Lists = append(tc.Lists, tasks.Destination{BoardID: l.BoardID, Board: l.Board, ListID: l.ListID, List: l.List, Tag: l.Tag, Temporary: l.Temporary})
 	}
 	// Anything that changes what is read changes the key, and so the cache.
 	key := strings.Join([]string{strconv.Itoa(u.ID), tc.APIKey, tc.Token, fmt.Sprint(tc.Lists)}, "\x00")
@@ -104,9 +106,10 @@ type trelloState struct {
 	lists   []trelloOffer
 	listErr error
 
-	// chosen and tags are the choices as they stand, by list ID; saved is
-	// them as saved.
+	// chosen, tags and temp (those temporary) are the choices as they
+	// stand, by list ID; saved is them as saved.
 	chosen map[string]bool
+	temp   map[string]bool
 	tags   map[string]string
 	saved  []users.TrelloList
 
@@ -165,9 +168,9 @@ func (t *trelloState) config() tasks.Config {
 // choices as they stand, and offering any chosen that is gone.
 func (t *trelloState) loadLists() {
 	if t.chosen == nil {
-		t.chosen, t.tags = map[string]bool{}, map[string]string{}
+		t.chosen, t.tags, t.temp = map[string]bool{}, map[string]string{}, map[string]bool{}
 		for _, l := range t.saved {
-			t.chosen[l.ListID], t.tags[l.ListID] = true, l.Tag
+			t.chosen[l.ListID], t.tags[l.ListID], t.temp[l.ListID] = true, l.Tag, l.Temporary
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), googleWait)
@@ -196,7 +199,7 @@ func (t *trelloState) choices() []users.TrelloList {
 	for _, o := range t.lists {
 		if t.chosen[o.ListID] {
 			l := o.TrelloList
-			l.Tag = t.tags[o.ListID]
+			l.Tag, l.Temporary = t.tags[o.ListID], t.temp[o.ListID]
 			out = append(out, l)
 		}
 	}
@@ -205,7 +208,9 @@ func (t *trelloState) choices() []users.TrelloList {
 
 // unsaved reports whether the choices differ from those saved.
 func (t *trelloState) unsaved() bool {
-	return !slices.EqualFunc(t.choices(), t.saved, func(a, b users.TrelloList) bool { return a.ListID == b.ListID && a.Tag == b.Tag })
+	return !slices.EqualFunc(t.choices(), t.saved, func(a, b users.TrelloList) bool {
+		return a.ListID == b.ListID && a.Tag == b.Tag && a.Temporary == b.Temporary
+	})
 }
 
 // build renders the screen the session is on, and where the cursor goes.
@@ -313,7 +318,7 @@ func buildTrelloChoose(rows, cols int, now time.Time, t *trelloState) (screen go
 		header = append(header, go3270.Field{Content: "lists unavailable: " + t.listErr.Error(), Color: go3270.Red})
 	}
 	screen = append(screen, placeLine(2, cols, header)...)
-	headings := "X Tag        Board / List"
+	headings := "X Tag        T Board / List"
 	screen = append(screen, go3270.Field{
 		Row: 3, Col: 0, Color: go3270.Turquoise, Highlighting: go3270.Underscore,
 		Content: headings + strings.Repeat(" ", max(cols-1-len(headings), 0)),
@@ -336,6 +341,10 @@ func buildTrelloChoose(rows, cols int, now time.Time, t *trelloState) (screen go
 		if t.chosen[o.ListID] {
 			mark, color = "X", go3270.Green
 		}
+		temp := ""
+		if t.temp[o.ListID] {
+			temp = "T"
+		}
 		name := o.Board + " / " + o.List
 		if o.gone {
 			name += " (gone from Trello)"
@@ -344,6 +353,7 @@ func buildTrelloChoose(rows, cols int, now time.Time, t *trelloState) (screen go
 		screen = append(screen,
 			input(row, 0, tSelField+k, mark),
 			input(row, tTagCol, tTagField+k, t.tags[o.ListID]),
+			input(row, tTempCol, tTempField+k, temp),
 			go3270.Field{Row: row, Col: tNameCol, Color: color, Intense: t.chosen[o.ListID], Content: truncate(name, cols-tNameCol-2)},
 		)
 	}
@@ -370,6 +380,9 @@ func (t *trelloState) handleChoose(resp go3270.Response, store *users.Store, log
 		if v, ok := resp.Values[tTagField+k]; ok {
 			t.tags[id] = strings.TrimSpace(v)
 		}
+		if v, ok := resp.Values[tTempField+k]; ok {
+			t.temp[id] = strings.TrimSpace(v) != ""
+		}
 	}
 	for _, l := range t.choices() {
 		if strings.ContainsAny(l.Tag, ",[] ") {
@@ -380,6 +393,11 @@ func (t *trelloState) handleChoose(resp go3270.Response, store *users.Store, log
 
 	switch resp.AID {
 	case go3270.AIDEnter:
+		// Only the lists chosen are kept, so one that is temporary must be.
+		if i := slices.IndexFunc(t.lists, func(o trelloOffer) bool { return t.temp[o.ListID] && !t.chosen[o.ListID] }); i >= 0 {
+			t.message, t.isError = fmt.Sprintf("A temporary list needs an X too: %s / %s.", t.lists[i].Board, t.lists[i].List), true
+			return false, ""
+		}
 		if !t.unsaved() {
 			return false, ""
 		}

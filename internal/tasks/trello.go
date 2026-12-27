@@ -71,6 +71,9 @@ type Board struct {
 type List struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+
+	// Temporary is as a Destination's; only a tasklist's is known here.
+	Temporary bool `json:"-"`
 }
 
 // Boards are the open boards cfg's token can see, each with its open lists,
@@ -130,7 +133,12 @@ type trelloItem struct {
 
 	Due         time.Time `json:"due"` // zero for none, which is null
 	DueComplete bool      `json:"dueComplete"`
+
+	Active time.Time `json:"dateLastActivity"`
 }
+
+// errNotFound reports something Trello does not have, or not for this user.
+var errNotFound = errors.New("404 Not Found")
 
 // do makes one request, with query and the credentials, decoding the JSON
 // reply into out.
@@ -158,6 +166,9 @@ func (c *trelloClient) do(ctx context.Context, method, path string, query url.Va
 		return fmt.Errorf("trello: %s: %w", path, err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("trello: %s: %w", path, errNotFound)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("trello: %s: %s", path, resp.Status)
 	}
@@ -202,6 +213,14 @@ func fetchTasks(ctx context.Context, c *trelloClient, lists []Destination) ([]Ta
 	}
 	renumber(out)
 	return out, nil
+}
+
+// card reads a card: where it is, and what a task has of it.
+func (c *trelloClient) card(ctx context.Context, cardID string) (trelloItem, error) {
+	var card trelloItem
+	query := url.Values{"fields": {"name,idList,closed,due,dueComplete"}}
+	err := c.do(ctx, http.MethodGet, "1/cards/"+url.PathEscape(cardID), query, &card)
+	return card, err
 }
 
 // createCard adds a card named name, due at due unless that is zero, at the

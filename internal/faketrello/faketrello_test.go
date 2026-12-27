@@ -223,3 +223,36 @@ func TestDue(t *testing.T) {
 		}
 	}
 }
+
+// TestReturn checks that a card goes back only from the list it was put on,
+// to one still open, and if it is not completed.
+func TestReturn(t *testing.T) {
+	c := fakeCache(t)
+	ctx := context.Background()
+	today := tasks.Destination{BoardID: "b-work", ListID: "l-today"}
+	errands := tasks.Destination{BoardID: "b-home", ListID: "l-errands"}
+	cards, err := c.Cards(ctx, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := cards[0]
+	try := func(id, from string, d tasks.Destination, moved bool) {
+		t.Helper()
+		why, err := c.Return(ctx, id, from, d)
+		if err != nil || (why == "") != moved {
+			t.Errorf("why %q, %v; want moved %v", why, err, moved)
+		}
+	}
+	try(card.CardID, "l-week", errands, false)
+	try(card.CardID, "l-today", tasks.Destination{BoardID: "b-home", ListID: "gone"}, false)
+	try("no-such-card", "l-today", errands, false)
+	try(card.CardID, "l-today", errands, true)
+	cards, err = c.Cards(ctx, errands)
+	if err != nil || cards[len(cards)-1].CardID != card.CardID {
+		t.Errorf("not at the bottom of Errands: %q, %v", titles(cards), err)
+	}
+	if err := c.Archive(ctx, card); err != nil {
+		t.Fatal(err)
+	}
+	try(card.CardID, "l-errands", today, false)
+}

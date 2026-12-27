@@ -278,14 +278,15 @@ the server rather than in Trello. Each user starts with one, `Inbox`. Type a
 name on a blank row to add a tasklist, or over a name to rename it, its
 tasks staying on it. Clear a name to remove a tasklist; its tasks must be
 moved or completed first, and one tasklist must be left. Each has an `X`,
-which shows its tasks on the task screen and the dashboard, and a tag, up
-to 10 characters (no spaces, commas or brackets), for its tasks to be shown
+which shows its tasks on the task screen and the dashboard, and a tag, up to
+10 characters (no spaces, commas or brackets), for its tasks to be shown
 with, as `[tag] title`; a tasklist with none shows its tasks' titles alone.
 One without the `X` can still be seen with `PF9` on the task screen, and
-have tasks added from there or moved to it. Names are green when shown, turquoise when
-not, and blank rows are red. `PF7` and `PF8` page, `Enter` saves every
-page, and `PF3` goes back; with edits not saved it warns first, and `PF3`
-again goes back without saving.
+have tasks added from there or moved to it. A `T` makes the list temporary:
+tasks moved to it go back at midnight to the lists they came from. Names are
+green when shown, turquoise when not, and blank rows are red. `PF7` and
+`PF8` page, `Enter` saves every page, and `PF3` goes back; with edits not
+saved it warns first, and `PF3` again goes back without saving.
 
 On the main preferences screen, `Avoid flashing` is `Y` or `N`
 (blank is `N`). With `Y`, nothing flashes: the timer shows `DONE`
@@ -609,6 +610,29 @@ calendar event. At Trello, a card's due date has a time too: one set here
 is 23:59, unless the card has a time already, which is kept and shown
 (`[due Wed 17:00]`). A card given a new due date is no longer marked
 complete, and one marked complete shows its due date only in its details.
+
+A list can be temporary, for example one of tasks to do today: type `T` in
+its `T` column where tasklists (`settings` option `7`) or Trello lists are
+chosen. At midnight in the user's time zone, the server moves each task
+moved to it back to the bottom of the list it came from. Until then the task
+screen tags it `[back to Errands]`, and its `PF1` screen says where it goes,
+`PF6` there having it stay. Moved on to another temporary list, it still
+goes back to the first list. It stays if it is completed or moved to any
+other list first, at Trello as well, or if the Trello list it came from has
+been closed. A task added to a temporary list, or already on it when it was
+made temporary, stays there. Tasks waiting to go back still do if the list
+stops being temporary. If the server is not running at midnight, they go
+back when it next starts; if Trello cannot be reached, it tries again every
+fifteen minutes. A tasklist cannot be removed while a task is to go back to
+it.
+
+Cards moved to a temporary list at Trello, by anyone, go back too. To find
+them, the server reads which list every open card on your open boards is on,
+every five minutes and just after midnight, while you have a temporary
+Trello list. The tag shows once that has found the card and the task screen
+has read its tasks again, which can be fifteen minutes. A card goes back to
+the list it was last seen on. One added at Trello and moved to a temporary
+list within those minutes was never seen elsewhere, so it stays.
 
 `PF10` and `PF11` move one task within its own tasklist or Trello list, past
 the task before or after it there: on the task screen, which lists several
@@ -965,7 +989,16 @@ Its tables:
   and `hide_until_due` (1 to keep it off the dashboard until due; added,
   as 0, to a table made before).
   A user's recurring tasks are removed with them, and at startup any of a
-  user no longer there.
+  user no longer there;
+- `returns`: `owner` (the user's ID) and `card` (its Trello ID), a card to
+  go back at midnight, `at_list` (the ID of the list it was put on),
+  `board_id`, `board`, `list_id` and `list` (where it goes back to), and
+  `day` (`yyyy-mm-dd`, going back as it starts). They are removed with their
+  user as recurring tasks are. For a task on a tasklist, this is kept with
+  the task;
+- `card_homes`: `owner`, `card`, `board_id`, `board`, `list_id` and `list`,
+  the list each open card was last seen on (a temporary one only if the
+  card stays there), for users with a temporary Trello list. They are removed with their user too.
 
 Checklists kept as JSON, as they were before, in `-checklist-json` are
 imported once at startup, IDs and all, and the file is renamed with
@@ -1424,6 +1457,8 @@ The screen then lists every open list of every open board, as
 - type a tag, up to 10 characters (no spaces, commas or brackets), for its
   tasks to be shown with, as `[tag] title`; a list with none shows its
   tasks untagged;
+- type `T` in the `T` column to make a list temporary: cards moved to it go
+  back at midnight (it needs its `X` too);
 - a list chosen that Trello no longer has is shown in red, `(gone from
   Trello)`, to unchoose.
 

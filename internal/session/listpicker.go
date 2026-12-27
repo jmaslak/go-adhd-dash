@@ -58,12 +58,12 @@ func loadListPicker(src ListSource) listPicker {
 	defer cancel()
 	boards, err := src.Boards(ctx)
 	p.loadErr = err
-	shown, _ := src.Destinations() // only for their tags
+	shown, _ := src.Destinations() // only for their tags, and which are temporary
 	for _, b := range boards {
 		for _, l := range b.Lists {
-			d := tasks.Destination{BoardID: b.ID, Board: b.Name, ListID: l.ID, List: l.Name}
+			d := tasks.Destination{BoardID: b.ID, Board: b.Name, ListID: l.ID, List: l.Name, Temporary: l.Temporary}
 			if i := slices.IndexFunc(shown, func(s tasks.Destination) bool { return s.ListID == l.ID }); i >= 0 {
-				d.Tag = shown[i].Tag
+				d.Tag, d.Temporary = shown[i].Tag, d.Temporary || shown[i].Temporary
 			}
 			p.dests = append(p.dests, d)
 		}

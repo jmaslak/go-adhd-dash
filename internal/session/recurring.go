@@ -16,6 +16,7 @@ import (
 	"github.com/racingmars/go3270"
 
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
@@ -109,6 +110,7 @@ type userTasks struct {
 	trello    TaskBackend
 	tasklists *tasklist.Store
 	store     *recurring.Store
+	returns   *returns.Store // where cards go back to at midnight; nil for none
 	owner     int
 	now       func() time.Time
 }
@@ -118,7 +120,7 @@ func (cfg Config) ownTasks(u *users.User) TaskBackend {
 	trello := taskBackend(cfg.tasksFor(u))
 	switch {
 	case (cfg.Recurring != nil || cfg.Tasklists != nil) && u != nil:
-		return userTasks{tasklists: cfg.Tasklists, trello: trello, store: cfg.Recurring, owner: u.ID, now: func() time.Time { return time.Now().In(cfg.locationFor(u)) }}
+		return userTasks{tasklists: cfg.Tasklists, trello: trello, store: cfg.Recurring, returns: cfg.Returns, owner: u.ID, now: func() time.Time { return time.Now().In(cfg.locationFor(u)) }}
 	case trello == nil:
 		return nil
 	}
@@ -140,7 +142,9 @@ func (u userTasks) Snapshot() tasks.Snapshot {
 		snap.Tasks, err = withEntries(u.tasklists, u.owner, snap.Tasks, now.Location())
 		snap.Err = errors.Join(snap.Err, err)
 	}
-	snap.Tasks = withDueTags(snap.Tasks, now)
+	var err error
+	snap.Tasks, err = u.withReturns(withDueTags(snap.Tasks, now))
+	snap.Err = errors.Join(snap.Err, err)
 	if u.store == nil {
 		return snap
 	}
@@ -203,22 +207,20 @@ func (u userTasks) SetDue(ctx context.Context, t tasks.Task, due time.Time) erro
 }
 
 // Move moves t to d: from a Trello list to another, or from a tasklist to
-// another.
+// another. If d is temporary, it goes back at midnight.
 func (u userTasks) Move(ctx context.Context, t tasks.Task, d tasks.Destination) error {
 	switch {
 	case inTasklist(t):
 		if d.BoardID != tasklistBoard {
 			return errors.New("choose a tasklist")
 		}
-		return u.tasklists.Move(u.owner, t.Entry.ID, d.List, 0)
+		return u.tasklists.Move(u.owner, t.Entry.ID, d.List, 0, u.tomorrow())
 	case d.BoardID == tasklistBoard:
 		return errors.New("choose a Trello list")
 	case isRecurring(t):
 		return errors.New("a recurring task cannot be moved")
-	case u.trello == nil:
-		return errNoTrello
 	}
-	return u.trello.Move(ctx, t, d)
+	return u.moveCard(ctx, t, d)
 }
 
 // Reposition moves t within its list. For one on a tasklist, pos is the ID
@@ -229,7 +231,7 @@ func (u userTasks) Reposition(ctx context.Context, t tasks.Task, pos string) err
 		if err != nil {
 			return err
 		}
-		return u.tasklists.Move(u.owner, t.Entry.ID, t.Entry.List, before)
+		return u.tasklists.Move(u.owner, t.Entry.ID, t.Entry.List, before, "")
 	}
 	switch {
 	case isRecurring(t):
@@ -257,7 +259,7 @@ func (u userTasks) Boards(ctx context.Context) ([]tasks.Board, error) {
 	}
 	b := tasks.Board{ID: tasklistBoard, Name: tasklistBoardName}
 	for _, l := range lists {
-		b.Lists = append(b.Lists, tasks.List{ID: tasklistDest(l).ListID, Name: l.Name})
+		b.Lists = append(b.Lists, tasks.List{ID: tasklistDest(l).ListID, Name: l.Name, Temporary: l.Temporary})
 	}
 	return append(slices.Clip(boards), b), err
 }

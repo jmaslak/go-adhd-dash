@@ -16,7 +16,7 @@ import (
 
 // The tasklists screen (option 7 of SETTINGS) is laid out as the list of
 // Trello lists is: a one-character field (X shows the list's tasks), its
-// tag, then its name, to type over, and blank rows to add lists on.
+// tag, another (T makes it temporary), then its name, to type over, and blank rows to add lists on.
 const (
 	tlNoteRow   = 1
 	tlHeaderRow = 2
@@ -47,6 +47,9 @@ func tasklistMarkField(i int) string { return "tlshow:" + strconv.Itoa(i) }
 // tasklistTagField is the name of its tag's field.
 func tasklistTagField(i int) string { return "tltag:" + strconv.Itoa(i) }
 
+// tasklistTempField is the name of its field for its being temporary.
+func tasklistTempField(i int) string { return "tltemp:" + strconv.Itoa(i) }
+
 // unsaved reports whether the lists differ from those saved, the blank rows
 // added to fill each page aside.
 func (c *tasklistsState) unsaved() bool {
@@ -73,7 +76,7 @@ func (c *tasklistsState) build(rows, cols int, now time.Time) (go3270.Screen, in
 	}
 	screen = append(screen, go3270.Field{Row: tlNoteRow, Color: go3270.Blue, Content: "Type a name on a blank row to add a list; clear one to remove an empty list."})
 	screen = append(screen, placeLine(tlHeaderRow, cols, line{{Content: "Lists to show", Color: go3270.Turquoise, Intense: true}, {Content: info, Color: go3270.Blue}})...)
-	const headings = "X Tag        Tasklist"
+	const headings = "X Tag        T Tasklist"
 	screen = append(screen, go3270.Field{Row: tlColumnRow, Color: go3270.Turquoise, Highlighting: go3270.Underscore, Content: headings + strings.Repeat(" ", max(0, cols-1-len(headings)))})
 	for j := 0; j < c.size; j++ {
 		i, row := c.start+j, tlFirstRow+j
@@ -85,16 +88,21 @@ func (c *tasklistsState) build(rows, cols int, now time.Time) (go3270.Screen, in
 		if item.Shown {
 			mark, color = "X", go3270.Green
 		}
+		temp := ""
+		if item.Temporary {
+			temp = "T"
+		}
 		if item.Name == "" {
 			color = go3270.Red
 		}
 		screen = append(screen,
 			go3270.Field{Row: row, Write: true, Name: tasklistMarkField(i), Content: mark, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
 			go3270.Field{Row: row, Col: tTagCol, Write: true, Name: tasklistTagField(i), Content: item.Tag, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
+			go3270.Field{Row: row, Col: tTempCol, Write: true, Name: tasklistTempField(i), Content: temp, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
 			go3270.Field{Row: row, Col: tNameCol, Write: true, Name: tasklistNameField(i), Content: item.Name, Color: color, Intense: item.Shown, Highlighting: go3270.Underscore},
 			go3270.Field{Row: row, Col: tNameCol + 1 + tlNameWidth})
 	}
-	screen = appendMessageRows(screen, rows, cols, c.message, c.isError, "X shows a list's tasks on MY TASKS and the dashboard, after its tag.", "PF3=Back PF7=Up PF8=Down Enter=Save")
+	screen = appendMessageRows(screen, rows, cols, c.message, c.isError, "X shows a list on MY TASKS; T moves tasks moved to it back at midnight.", "PF3=Back PF7=Up PF8=Down Enter=Save")
 	return screen, tlFirstRow, 1
 }
 
@@ -113,6 +121,9 @@ func (c *tasklistsState) handle(resp go3270.Response, store *tasklist.Store, own
 		}
 		if v, ok := resp.Values[tasklistMarkField(i)]; ok {
 			c.edited[i].Shown = strings.TrimSpace(v) != ""
+		}
+		if v, ok := resp.Values[tasklistTempField(i)]; ok {
+			c.edited[i].Temporary = strings.TrimSpace(v) != ""
 		}
 	}
 	c.message, c.isError = "", false

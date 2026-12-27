@@ -32,6 +32,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/db"
 	"github.com/jmaslak/go-adhd-dash/internal/luxafor"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/session"
 	"github.com/jmaslak/go-adhd-dash/internal/streamdeck"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
@@ -209,6 +210,14 @@ func main() {
 	} else if n > 0 {
 		log.Printf("removed %d recurring tasks of users no longer there", n)
 	}
+	// And which cards of a user no longer there were to go back at midnight.
+	returnStore, err := returns.New(database)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := returnStore.RemoveOwned(func(owner int) bool { return !userIDs[owner] }); err != nil {
+		log.Fatalf("returns: %v", err)
+	}
 	// And the tasklists of a user no longer there.
 	tasklistStore := &tasklist.Store{Dir: files.Tasklists}
 	if n, err := tasklistStore.RemoveOwned(func(owner int) bool { return !userIDs[owner] }); err != nil {
@@ -232,6 +241,7 @@ func main() {
 		Timers:        timerStore,
 		Recurring:     recurringStore,
 		Tasklists:     tasklistStore,
+		Returns:       returnStore,
 		Backup: func() (string, error) {
 			return backup.Create(*backupDir, files, time.Now())
 		},
@@ -251,6 +261,9 @@ func main() {
 			return key
 		}),
 	}
+
+	// Tasks moved to a list until midnight are moved back.
+	go cfg.RunReturns(ctx, log.Printf)
 
 	// Each user's Google calendars are read while they are in use; a file
 	// stands in for them all.

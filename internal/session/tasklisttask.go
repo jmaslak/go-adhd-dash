@@ -63,6 +63,7 @@ const (
 	teListRow    = 1
 	teTitleRow   = 3
 	teDueRow     = 4
+	teBackRow    = 6
 	teTitleLabel = "Title ===>"
 	teTitleField = "title"
 	teDueField   = "due"
@@ -76,7 +77,9 @@ type entryState struct {
 	// it before.
 	entry, was tasklist.Entry
 
-	message string // why it was not saved
+	// message reports the last key's outcome; isError colors it.
+	message string
+	isError bool
 
 	// cursorOnDue puts the cursor on the due date, which is what the
 	// message is about.
@@ -103,34 +106,59 @@ func buildEntry(rows, cols int, now time.Time, l entryState) (go3270.Screen, int
 	)
 	dueCol := len(dueLabel) + 1
 	screen = append(screen, dueInput(teDueRow, cols, teDueField, l.entry.Due, dueHint)...)
-	screen = appendMessageRows(screen, rows, cols, l.message, l.message != "", tePrompt, "PF3=Cancel Enter=Save")
+	help := "PF3=Cancel Enter=Save"
+	if l.entry.ReturnTo != "" {
+		screen = append(screen, placeLine(teBackRow, cols, backLine(tasklistDest(tasklist.List{Name: l.entry.ReturnTo})))...)
+		help += " PF6=Stay"
+	}
+	screen = appendMessageRows(screen, rows, cols, l.message, l.isError, tePrompt, help)
 	if l.cursorOnDue {
 		return screen, teDueRow, dueCol + 1
 	}
 	return screen, teTitleRow, titleCol + 1
 }
 
-// save saves the title and due date typed in store, reporting whether it was, and if
-// not, leaving why in l.message.
-func (l *entryState) save(values map[string]string, store *tasklist.Store, owner int, logf func(string, ...any)) bool {
-	l.message, l.cursorOnDue = "", false
+// stay has the task stay on its list, rather than go back at midnight.
+func (l *entryState) stay(store *tasklist.Store, owner int, logf func(string, ...any)) {
+	l.message, l.isError, l.cursorOnDue = "", false, false
+	if l.entry.ReturnTo == "" {
+		return
+	}
+	if err := store.CancelReturn(owner, l.entry.ID); err != nil {
+		l.message, l.isError = "Could not have it stay: "+err.Error()+".", true
+		return
+	}
+	logf("had task %q stay on %s", l.was.Title, l.entry.List)
+	l.entry.ReturnTo, l.entry.ReturnOn = "", ""
+	l.message = "It stays on this list."
+}
+
+// keepTyped takes the title and due date typed.
+func (l *entryState) keepTyped(values map[string]string) {
 	if v, ok := values[teDueField]; ok {
 		l.entry.Due = strings.TrimSpace(v)
 	}
 	if v, ok := values[teTitleField]; ok {
 		l.entry.Title = strings.TrimSpace(v)
 	}
+}
+
+// save saves the title and due date typed in store, reporting whether it
+// did, and if not, leaving why in l.message.
+func (l *entryState) save(values map[string]string, store *tasklist.Store, owner int, logf func(string, ...any)) bool {
+	l.message, l.isError, l.cursorOnDue = "", false, false
+	l.keepTyped(values)
 	if l.entry.Title == "" {
-		l.message = "Type the task's title."
+		l.message, l.isError = "Type the task's title.", true
 		return false
 	}
 	if _, err := parseDue(l.entry.Due, time.Time{}, time.UTC); err != nil {
-		l.message, l.cursorOnDue = upperFirst(err.Error())+".", true
+		l.message, l.isError, l.cursorOnDue = upperFirst(err.Error())+".", true, true
 		return false
 	}
 	if err := store.Save(owner, l.entry); err != nil {
 		logf("changing task %q: %v", l.was.Title, err)
-		l.message = "Could not save: " + err.Error() + "."
+		l.message, l.isError = "Could not save: "+err.Error()+".", true
 		return false
 	}
 	if l.entry.Title != l.was.Title {
@@ -153,7 +181,7 @@ const (
 // tasklistDest is l as a list to add tasks to. As a Trello list has, it has
 // its tag only if its tasks are shown.
 func tasklistDest(l tasklist.List) tasks.Destination {
-	d := tasks.Destination{BoardID: tasklistBoard, Board: tasklistBoardName, ListID: tasklistCard + l.Name, List: l.Name}
+	d := tasks.Destination{BoardID: tasklistBoard, Board: tasklistBoardName, ListID: tasklistCard + l.Name, List: l.Name, Temporary: l.Temporary}
 	if l.Shown {
 		d.Tag = l.Tag
 	}
@@ -177,11 +205,17 @@ func (u userTasks) Cards(ctx context.Context, d tasks.Destination) ([]tasks.Task
 			return nil, errNoTrello
 		}
 		cards, err := u.trello.Cards(ctx, d)
-		return withDueTags(cards, u.now()), err
+		if err != nil {
+			return nil, err
+		}
+		return u.withReturns(withDueTags(cards, u.now()))
 	}
 	now := u.now()
 	lists, entries, err := u.tasklists.Load(u.owner)
-	return withDueTags(appendEntries(nil, slices.DeleteFunc(lists, func(l tasklist.List) bool { return l.Name != d.List }), entries, now.Location()), now), err
+	if err != nil {
+		return nil, err
+	}
+	return u.withReturns(withDueTags(appendEntries(nil, slices.DeleteFunc(lists, func(l tasklist.List) bool { return l.Name != d.List }), entries, now.Location()), now))
 }
 
 // Details are a Trello card's details; a task on a tasklist has none.

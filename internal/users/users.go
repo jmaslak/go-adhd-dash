@@ -143,6 +143,10 @@ type TrelloList struct {
 	ListID  string `json:"list_id"`
 	List    string `json:"list"`
 	Tag     string `json:"tag,omitempty"`
+
+	// Temporary is set for a list whose cards moved to it go back at
+	// midnight.
+	Temporary bool `json:"temporary,omitempty"`
 }
 
 // TrelloLinked reports whether u's Trello account can be read through
