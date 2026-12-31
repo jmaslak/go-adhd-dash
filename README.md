@@ -604,22 +604,25 @@ over it renames the task to what is typed.
 
 `PF4` on the `PF1` screen of a Trello card or a task on a tasklist shows its
 notes, to read and edit, a page at a time (`PF7` / `PF8`). Type over them
-and press `Enter`, which saves every page and goes back. `PF3` goes back
-without saving, warning first if anything was typed. Recurring tasks have no
-notes.
+and press `PF4`, which asks before saving: `PF4` again saves every page and
+goes back to the task, and `PF3` returns to editing. `PF3` leaves without
+saving; if anything was changed it asks first, and there `PF4` discards the
+changes and `PF3` returns to editing. `Enter` does not save: it moves the
+cursor to the next row. Recurring tasks have no notes.
 
 A line of notes longer than the screen goes on in the next row, which a mark
 at the right shows: `+`, or `-` where it was cut within a word, such as a
 long web address. The marks are not part of the notes. Typing past the end
 of a row into a blank one goes on with the same line. On the cursor's row,
-`PF4` inserts a blank row above, `PF5` deletes it, and `PF6` changes its
+`PF9` inserts a blank row above, `PF5` deletes it, and `PF6` changes its
 mark, in turn: `+` or `-` to join the next row to its line, or none to end
 the line there. A character the terminal cannot show is a `?`, and is kept
 as it was unless it is typed over.
 
 Notes can be up to 16,384 characters. If they were changed somewhere else,
-at Trello for example, after they were opened, `Enter` says so rather than
-save; a second `Enter` replaces them.
+at Trello for example, after they were opened, saving asks again
+rather than lose that change: `PF4` replaces them, and `PF3` returns to
+editing.
 
 A Trello card or a task on a tasklist can have a due date, typed as
 `yyyy-mm-dd` when adding it (`PF4`) or on its `PF1` screen; blank is none.

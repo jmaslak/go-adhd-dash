@@ -51,6 +51,16 @@ type noteRow struct {
 	end  noteEnd
 }
 
+// noteAsk is what a confirmation over the notes screen asks.
+type noteAsk int
+
+const (
+	askNothing   noteAsk = iota // none is up: the notes are being edited
+	askSave                     // whether to save them
+	askOverwrite                // whether to save over a change made elsewhere
+	askLeave                    // whether to leave without saving
+)
+
 // notesState is one session's notes screen.
 type notesState struct {
 	title string // the task's
@@ -65,12 +75,9 @@ type notesState struct {
 	start, size int // the page: its first row, and how many it has
 	cursor      int // the row to put the cursor on
 
-	// leaveArmed is set by PF3 with edits not saved: a second PF3 leaves.
-	leaveArmed bool
-
-	// overwrite is set once told that the notes were changed elsewhere: a
-	// second Enter saves over them.
-	overwrite bool
+	// ask is the confirmation shown in place of the notes, if any, so that
+	// one stray key neither saves the notes nor loses them.
+	ask noteAsk
 
 	message string
 	isError bool
@@ -173,8 +180,31 @@ func trimNotes(s string) string {
 // unsaved reports whether the notes differ from those before.
 func (n *notesState) unsaved() bool { return n.width > 0 && n.notes() != trimNotes(n.was) }
 
-// build renders a page of the notes, and where the cursor goes.
+// buildAsk renders the confirmation that n.ask is.
+func (n *notesState) buildAsk(rows, cols int, now time.Time) go3270.Screen {
+	question, note, key := "Save these notes?", "They will replace the task's notes as they were.", "Save"
+	switch n.ask {
+	case askOverwrite:
+		question, note, key = "Replace the notes changed elsewhere?", "They changed since you opened them. Saving yours loses that change.", "Replace"
+	case askLeave:
+		question, note, key = "Leave without saving?", "What you changed in these notes will be lost.", "Discard"
+	}
+	screen := titleFields(cols, "NOTES", now)
+	screen = append(screen, placeLine(2, cols, line{{Content: question, Color: go3270.Yellow, Intense: true}})...)
+	screen = append(screen, placeLine(4, cols, line{{Content: n.title, Color: go3270.White}})...)
+	screen = append(screen, placeLine(6, cols, line{{Content: note, Color: go3270.Turquoise}})...)
+	screen = append(screen, placeLine(rows-2, cols, line{{
+		Content: "Press PF4 to " + strings.ToLower(key) + ", or PF3 to go back to editing.", Color: go3270.White, Intense: true,
+	}})...)
+	return append(screen, go3270.Field{Row: rows - 1, Col: 0, Color: go3270.Blue, Content: truncate("PF3=Back PF4="+key, cols-1)})
+}
+
+// build renders a page of the notes, or the confirmation over them, and
+// where the cursor goes.
 func (n *notesState) build(rows, cols int, now time.Time) (go3270.Screen, int, int) {
+	if n.ask != askNothing {
+		return n.buildAsk(rows, cols, now), rows - 1, 0
+	}
 	screen := titleFields(cols, "NOTES", now)
 	// Each row is an attribute byte, the text, another and the mark.
 	if n.width == 0 {
@@ -209,8 +239,8 @@ func (n *notesState) build(rows, cols int, now time.Time) (go3270.Screen, int, i
 		)
 	}
 	screen = appendMessageRows(screen, rows, cols, n.message, n.isError,
-		"Type over the notes; Enter saves. PF4, PF5 and PF6 act on the cursor's row.",
-		"PF3=Back Enter=Save PF4=Insert PF5=Delete PF6=Join/Split PF7=Up PF8=Down")
+		"Type over the notes; PF4 saves. PF5, PF6 and PF9 act on the cursor's row.",
+		"PF3=Exit PF4=Save PF5=Delete PF6=Join/Split PF7=Up PF8=Down PF9=Insert")
 	return screen, ntFirstRow + min(max(n.cursor-n.start, 0), n.size-1), 1
 }
 
@@ -244,14 +274,18 @@ func (n *notesState) take(values map[string]string) {
 }
 
 // handle acts on a key on the notes screen, returning whether to go back to
-// the task, and if they were saved, the notes. Enter saves them with save,
-// which is given what they were before, or nil to save over whatever they
-// are. PF3 leaves, a second time with edits not saved, PF4 inserts a blank
-// row above the cursor's, PF5 deletes the cursor's, PF6 changes whether its
-// line goes on in the next, and PF7 and PF8 page.
+// the task, and if they were saved, the notes. PF4 saves them with save,
+// once confirmed; save is given what they were before, or nil to save over
+// whatever they are. PF3 leaves, once confirmed if there are edits not
+// saved. PF5 deletes the cursor's row, PF6 changes whether its line goes on
+// in the next, PF7 and PF8 page, and PF9 inserts a blank row above the
+// cursor's. Enter only moves to the next row, as it is pressed out of habit
+// at the end of a line.
 func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context, was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
-	armed, overwrite := n.leaveArmed, n.overwrite
-	n.message, n.isError, n.leaveArmed, n.overwrite = "", false, false, false
+	if n.ask != askNothing {
+		return n.answer(resp.AID, save, logf)
+	}
+	n.message, n.isError = "", false
 	fail := func(message string) (bool, *string) {
 		n.message, n.isError = message, true
 		return false, nil
@@ -265,24 +299,25 @@ func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context,
 
 	switch resp.AID {
 	case go3270.AIDPF3:
-		if n.unsaved() && !armed {
-			n.leaveArmed = true
-			return fail("Not saved: press Enter to save, or PF3 again to leave without saving.")
+		if !n.unsaved() {
+			return true, nil
 		}
-		return true, nil
-	case go3270.AIDPF4, go3270.AIDPF5, go3270.AIDPF6:
+		n.ask = askLeave
+	case go3270.AIDPF4:
+		if !n.unsaved() {
+			n.message = "Nothing changed."
+			return false, nil
+		}
+		if c := utf8.RuneCountInString(n.notes()); c > tasklist.MaxNotes {
+			return fail(fmt.Sprintf("Notes can be at most %d characters; these are %d.", tasklist.MaxNotes, c))
+		}
+		n.ask = askSave
+	case go3270.AIDPF5, go3270.AIDPF6, go3270.AIDPF9:
 		if !onRow {
 			return fail("Put the cursor on a row of the notes first.")
 		}
 		inLine := at > 0 && n.rows[at-1].end != endLine // it goes on from the row before
 		switch resp.AID {
-		case go3270.AIDPF4:
-			// Within a line, the new row is part of it.
-			r := noteRow{}
-			if inLine {
-				r.end = endSpace
-			}
-			n.rows = slices.Insert(n.rows, at, r)
 		case go3270.AIDPF5:
 			if inLine && n.rows[at].end == endLine {
 				n.rows[at-1].end = endLine // else the next line would join on
@@ -290,6 +325,13 @@ func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context,
 			n.rows = slices.Delete(n.rows, at, at+1)
 		case go3270.AIDPF6:
 			n.rows[at].end = (n.rows[at].end + 1) % noteEnds
+		case go3270.AIDPF9:
+			// Within a line, the new row is part of it.
+			r := noteRow{}
+			if inLine {
+				r.end = endSpace
+			}
+			n.rows = slices.Insert(n.rows, at, r)
 		}
 	case go3270.AIDPF7:
 		n.start = max(n.start-n.size, 0)
@@ -300,30 +342,48 @@ func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context,
 			n.cursor = n.start
 		}
 	case go3270.AIDEnter:
-		if !n.unsaved() {
-			return true, nil
+		if onRow {
+			n.cursor = min(at+1, n.start+n.size-1)
 		}
-		notes := n.notes()
-		if c := utf8.RuneCountInString(notes); c > tasklist.MaxNotes {
-			return fail(fmt.Sprintf("Notes can be at most %d characters; these are %d.", tasklist.MaxNotes, c))
-		}
-		was := &n.was
-		if overwrite {
-			was = nil
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
-		defer cancel()
-		err := save(ctx, was, notes)
-		if errors.Is(err, tasklist.ErrNotesChanged) {
-			n.overwrite = true
-			return fail("Changed elsewhere since you opened them. Enter again replaces them; PF3 leaves.")
-		}
-		if err != nil {
-			logf("changing the notes of task %q: %v", n.title, err)
-			return fail("Could not save: " + err.Error() + ".")
-		}
-		logf("changed the notes of task %q", n.title)
-		return true, &notes
 	}
 	return false, nil
+}
+
+// answer acts on a key on the confirmation that is up, returning what handle
+// does. Only PF4 does what it asks; PF3 goes back to editing, with what was
+// typed kept; any other key leaves it up. Notes found changed elsewhere are
+// asked about in turn, and any other failure is told on the notes screen.
+func (n *notesState) answer(aid go3270.AID, save func(ctx context.Context, was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
+	asked := n.ask
+	switch aid {
+	case go3270.AIDPF3:
+		n.ask = askNothing
+		return false, nil
+	case go3270.AIDPF4:
+	default:
+		return false, nil
+	}
+	n.ask = askNothing
+	if asked == askLeave {
+		return true, nil
+	}
+	was := &n.was
+	if asked == askOverwrite {
+		was = nil
+	}
+	notes := n.notes()
+	ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
+	defer cancel()
+	err := save(ctx, was, notes)
+	if errors.Is(err, tasklist.ErrNotesChanged) {
+		n.ask = askOverwrite
+		return false, nil
+	}
+	if err != nil {
+		logf("changing the notes of task %q: %v", n.title, err)
+		n.message, n.isError = "Could not save: "+err.Error()+".", true
+		return false, nil
+	}
+	logf("changed the notes of task %q", n.title)
+	return true, &notes
 }

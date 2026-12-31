@@ -75,6 +75,12 @@ func (r *notesRig) press(aid go3270.AID, row int, typed map[int]string) (back bo
 	return back, saved
 }
 
+// save presses PF4 as press does, and again to confirm it.
+func (r *notesRig) save(row int, typed map[int]string) (back bool, saved *string) {
+	r.press(go3270.AIDPF4, row, typed)
+	return r.press(go3270.AIDPF4, 0, nil)
+}
+
 func TestNotesEdit(t *testing.T) {
 	url := "https://example.com/" + strings.Repeat("abcdefghi/", 8) // cut within
 	full := strings.Repeat("z", 77)
@@ -83,34 +89,34 @@ func TestNotesEdit(t *testing.T) {
 		edit        func(r *notesRig)
 		want        string
 	}{
-		{"typed", "", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{0: "one", 2: "  three"}) }, "one\n\n  three"},
-		{"removed", "old", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{0: ""}) }, ""},
+		{"typed", "", func(r *notesRig) { r.save(0, map[int]string{0: "one", 2: "  three"}) }, "one\n\n  three"},
+		{"removed", "old", func(r *notesRig) { r.save(0, map[int]string{0: ""}) }, ""},
 		{"a long word shortened", url, func(r *notesRig) {
-			r.press(go3270.AIDEnter, 0, map[int]string{0: strings.Replace(url[:77], "example", "exmple", 1)})
+			r.save(0, map[int]string{0: strings.Replace(url[:77], "example", "exmple", 1)})
 		}, strings.Replace(url, "example", "exmple", 1)},
-		{"not shown", "a \u2603 snowman", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{0: "a ? snowmen"}) }, "a \u2603 snowmen"},
-		{"line ends", "one\r\ntwo", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{1: "2"}) }, "one\n2"},
-		{"typed past a row", "", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{0: full, 1: "zz end"}) }, full + "zz end"},
-		{"past a row at a space", "", func(r *notesRig) { r.press(go3270.AIDEnter, 0, map[int]string{0: full[1:] + " ", 1: "end"}) }, full[1:] + " end"},
+		{"not shown", "a \u2603 snowman", func(r *notesRig) { r.save(0, map[int]string{0: "a ? snowmen"}) }, "a \u2603 snowmen"},
+		{"line ends", "one\r\ntwo", func(r *notesRig) { r.save(0, map[int]string{1: "2"}) }, "one\n2"},
+		{"typed past a row", "", func(r *notesRig) { r.save(0, map[int]string{0: full, 1: "zz end"}) }, full + "zz end"},
+		{"past a row at a space", "", func(r *notesRig) { r.save(0, map[int]string{0: full[1:] + " ", 1: "end"}) }, full[1:] + " end"},
 		{"inserted", "one\ntwo", func(r *notesRig) {
-			r.press(go3270.AIDPF4, 1, nil)
-			r.press(go3270.AIDEnter, 0, map[int]string{1: "and"})
+			r.press(go3270.AIDPF9, 1, nil)
+			r.save(0, map[int]string{1: "and"})
 		}, "one\nand\ntwo"},
 		{"deleted", "one\ntwo\nthree", func(r *notesRig) {
 			r.press(go3270.AIDPF5, 1, nil)
-			r.press(go3270.AIDEnter, 0, nil)
+			r.save(0, nil)
 		}, "one\nthree"},
 		{"a line's end deleted", url + "\nnext", func(r *notesRig) {
 			r.press(go3270.AIDPF5, 1, nil)
-			r.press(go3270.AIDEnter, 0, nil)
+			r.save(0, nil)
 		}, url[:77] + "\nnext"},
 		{"joined", "one\ntwo", func(r *notesRig) {
 			r.press(go3270.AIDPF6, 0, nil)
-			r.press(go3270.AIDEnter, 0, nil)
+			r.save(0, nil)
 		}, "one two"},
 		{"on the second page", strings.Repeat("line\n", 19) + "last", func(r *notesRig) {
 			r.press(go3270.AIDPF8, 0, nil)
-			r.press(go3270.AIDEnter, 0, map[int]string{0: "LAST"})
+			r.save(0, map[int]string{0: "LAST"})
 		}, strings.Repeat("line\n", 19) + "LAST"},
 	} {
 		r := newNotesRig(c.notes)
@@ -126,42 +132,85 @@ func TestNotesEdit(t *testing.T) {
 }
 
 func TestNotesKeys(t *testing.T) {
-	r := newNotesRig("one")
-	if back, saved := r.press(go3270.AIDEnter, 0, nil); !back || saved != nil {
-		t.Error("Enter with nothing typed should go back, saving nothing")
-	}
 	typed := map[int]string{0: "two"}
-	if back, _ := r.press(go3270.AIDPF3, 0, typed); back || !r.n.isError {
+	text := func(r *notesRig) string {
+		s, _, _ := r.n.build(24, 80, dueNow)
+		return strings.Join(screenText(t, s, 24, 80), "\n")
+	}
+
+	// Enter keeps what was typed, and moves down, but saves nothing.
+	r := newNotesRig("one")
+	r.saved = "(not saved)"
+	if back, saved := r.press(go3270.AIDEnter, 0, typed); back || saved != nil || r.saved != "(not saved)" || r.n.ask != askNothing {
+		t.Error("Enter saved, left or asked")
+	}
+	if r.n.notes() != "two" || r.n.cursor != 1 {
+		t.Errorf("after Enter: %q, on row %d", r.n.notes(), r.n.cursor)
+	}
+	if r.press(go3270.AIDEnter, r.n.size-1, nil); r.n.cursor != r.n.size-1 || r.n.start != 0 {
+		t.Errorf("Enter on the last row went to row %d, page from %d", r.n.cursor, r.n.start)
+	}
+
+	// PF4 asks first, and PF3 there goes back to editing.
+	r.press(go3270.AIDPF4, 0, nil)
+	if got := text(r); !strings.Contains(got, "Save these notes?") || !strings.Contains(got, "PF4=Save") {
+		t.Errorf("the confirmation of saving:\n%s", got)
+	}
+	if back, _ := r.press(go3270.AIDEnter, 0, nil); back || r.n.ask != askSave {
+		t.Error("Enter answered the confirmation")
+	}
+	if back, _ := r.press(go3270.AIDPF3, 0, nil); back || r.n.ask != askNothing || r.n.notes() != "two" || r.saved != "(not saved)" {
+		t.Error("PF3 on the confirmation did not go back to editing")
+	}
+	if back, saved := r.save(0, nil); !back || saved == nil || *saved != "two" || r.was == nil || *r.was != "one" {
+		t.Error("PF4, confirmed, did not save")
+	}
+
+	// PF3 asks first only if something was changed.
+	r = newNotesRig("one")
+	r.saved = "(not saved)"
+	if back, _ := r.press(go3270.AIDPF4, 0, nil); back || r.n.ask != askNothing || r.n.message == "" {
+		t.Error("PF4 with nothing changed should only say so")
+	}
+	if back, saved := r.press(go3270.AIDPF3, 0, nil); !back || saved != nil {
+		t.Error("PF3 with nothing changed should leave at once")
+	}
+	if back, _ := r.press(go3270.AIDPF3, 0, typed); back || !strings.Contains(text(r), "Leave without saving?") {
 		t.Error("PF3 dropped what was typed without asking")
 	}
-	if back, _ := r.press(go3270.AIDPF3, 0, nil); !back {
-		t.Error("a second PF3 did not leave")
+	if back, _ := r.press(go3270.AIDPF3, 0, nil); back || r.n.notes() != "two" {
+		t.Error("a second PF3 did not go back to editing")
 	}
+	r.press(go3270.AIDPF3, 0, nil)
+	if back, saved := r.press(go3270.AIDPF4, 0, nil); !back || saved != nil || r.saved != "(not saved)" {
+		t.Error("PF4 did not confirm leaving without saving")
+	}
+
 	r = newNotesRig("one")
-	if r.press(go3270.AIDPF4, -1, nil); !r.n.isError {
+	if r.press(go3270.AIDPF9, -1, nil); !r.n.isError {
 		t.Error("inserted a row with the cursor on none")
 	}
 	r.err = tasklist.ErrNotesChanged
-	if back, _ := r.press(go3270.AIDEnter, 0, typed); back || r.was == nil || *r.was != "one" {
-		t.Error("saved over notes changed elsewhere")
+	if back, _ := r.save(0, typed); back || r.was == nil || *r.was != "one" || !strings.Contains(text(r), "PF4=Replace") {
+		t.Error("did not ask about notes changed elsewhere")
 	}
 	r.err = nil
-	if back, saved := r.press(go3270.AIDEnter, 0, nil); !back || saved == nil || *saved != "two" || r.was != nil {
-		t.Error("a second Enter did not save over them")
+	if back, saved := r.press(go3270.AIDPF4, 0, nil); !back || saved == nil || *saved != "two" || r.was != nil {
+		t.Error("PF4 did not save over them")
 	}
+
 	r = newNotesRig("")
 	r.err = errors.New("Trello said no")
-	if back, _ := r.press(go3270.AIDEnter, 0, typed); back || !strings.Contains(r.n.message, "Trello said no") || r.n.rows[0].text != "two" {
+	if back, _ := r.save(0, typed); back || r.n.ask != askNothing || !strings.Contains(r.n.message, "Trello said no") || r.n.rows[0].text != "two" {
 		t.Errorf("a failed save: %q, %+v", r.n.message, r.n.rows[0])
 	}
-	s, _, _ := r.n.build(24, 80, dueNow)
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "PF8=Down") || !strings.Contains(text, "not saved") {
-		t.Errorf("the screen:\n%s", text)
+	if got := text(r); !strings.Contains(got, "PF9=Insert") || !strings.Contains(got, "not saved") {
+		t.Errorf("the screen:\n%s", got)
 	}
 	r = newNotesRig("")
 	r.n.rows[0].text = strings.Repeat("x", tasklist.MaxNotes+1)
-	if back, _ := r.press(go3270.AIDEnter, 1, nil); back || !r.n.isError {
-		t.Error("saved notes that are too long")
+	if back, _ := r.press(go3270.AIDPF4, 1, nil); back || !r.n.isError || r.n.ask != askNothing {
+		t.Error("asked to save notes that are too long")
 	}
 }
 
