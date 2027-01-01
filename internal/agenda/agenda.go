@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 // Package agenda keeps today's and tomorrow's meetings, refreshed in the

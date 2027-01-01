@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -175,3 +175,109 @@ func buildClearChatConfirm(rows, cols int, now time.Time, n int) go3270.Screen {
 
 // shutdownFarewell is left on a terminal disconnected by shutdown.
 const shutdownFarewell = "The server is shutting down. Goodbye."
+
+// adminMissing says what this server lacks that action needs; "" for
+// nothing.
+func (s *session) adminMissing(action adminAction) string {
+	switch {
+	case action == adminShutdown && s.cfg.Shutdown == nil:
+		return "This server cannot be shut down from here."
+	case action == adminTLS && s.cfg.TLS == nil:
+		return "This server cannot set its TLS domain."
+	case action == adminWebTerm && s.cfg.Web3270 == nil:
+		return "This server cannot run the web terminal."
+	case s.cfg.Users != nil:
+		return ""
+	}
+	switch action {
+	case adminUsers:
+		return "There is no user database."
+	case adminGoogleClient:
+		return "There is no user database to keep a Google client in."
+	case adminTrelloKey:
+		return "There is no user database to keep a Trello API key in."
+	case adminSite:
+		return "There is no user database to keep the web site's settings in."
+	case adminAirNowKey:
+		return "There is no user database to keep an AirNow API key in."
+	}
+	return ""
+}
+
+// drawAdmin draws the admin menu.
+func (s *session) drawAdmin(now time.Time) frame {
+	return newFrame(buildAdmin(s.rows, s.cols, now, s.message, s.messageOK, s.cfg.Shutdown.Sessions()))
+}
+
+// keyAdmin acts on a key on the admin menu.
+func (s *session) keyAdmin(resp go3270.Response) {
+	action, why := adminChoice(resp)
+	if missing := s.adminMissing(action); missing != "" {
+		s.message = missing
+		return
+	}
+	switch action {
+	case adminLeave:
+		s.mode = modeDashboard
+	case adminShutdown:
+		s.mode = modeShutdownConfirm
+	case adminUsers:
+		s.mode, s.users = modeUsers, usersState{
+			checklists: s.cfg.Checklists, timers: s.cfg.Timers, recurring: s.cfg.Recurring,
+			tasklists: s.cfg.Tasklists, returns: s.cfg.Returns, trelloBaseURL: s.cfg.TrelloBaseURL,
+		}
+	case adminGoogleClient:
+		s.mode, s.googleClient = modeGoogleClient, googleClientState{}
+	case adminTrelloKey:
+		s.mode, s.trelloKey = modeTrelloKey, trelloKeyState{}
+	case adminSite:
+		s.mode, s.site = modeSite, siteState{}
+	case adminTLS:
+		s.mode, s.tls = modeTLS, tlsState{}
+	case adminWebTerm:
+		s.mode, s.webTerm = modeWebTerm, webTermState{}
+	case adminAirNowKey:
+		s.mode, s.airNowKey = modeAirNowKey, airNowKeyState{}
+	case adminClearChat:
+		s.mode = modeClearChatConfirm
+	case adminActivity:
+		s.mode, s.activity = modeActivity, activityState{}
+	case adminBackup:
+		s.message, s.messageOK = runBackup(s.cfg.Backup, s.logf)
+	default:
+		s.message = why
+	}
+}
+
+// drawShutdownConfirm draws the confirmation for shutting down.
+func (s *session) drawShutdownConfirm(now time.Time) frame {
+	return s.confirmFrame(buildShutdownConfirm(s.rows, s.cols, now, s.cfg.Shutdown.Sessions()))
+}
+
+// keyShutdownConfirm acts on a key on the confirmation for shutting down.
+func (s *session) keyShutdownConfirm(resp go3270.Response) {
+	switch resp.AID {
+	case go3270.AIDPF3:
+		s.mode = modeAdmin
+	case go3270.AIDPF4:
+		s.logf("shutdown requested")
+		s.cfg.Shutdown.Request() // the next redraw says goodbye
+	}
+}
+
+// drawClearChatConfirm draws the confirmation for clearing the chat.
+func (s *session) drawClearChatConfirm(now time.Time) frame {
+	return s.confirmFrame(buildClearChatConfirm(s.rows, s.cols, now, s.cfg.Chat.count()))
+}
+
+// keyClearChatConfirm acts on a key on the confirmation for clearing the chat.
+func (s *session) keyClearChatConfirm(resp go3270.Response) {
+	switch resp.AID {
+	case go3270.AIDPF3:
+		s.mode = modeAdmin
+	case go3270.AIDPF4:
+		n := s.cfg.Chat.clear()
+		s.logf("cleared the chat, %d messages", n)
+		s.mode, s.message, s.messageOK = modeAdmin, "Cleared the chat ("+countText(n, "message", 0, 1)+").", true
+	}
+}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -172,4 +172,16 @@ func (m *moveTaskState) move(mover TaskMover, tp *taskPageState, logf func(strin
 		done++
 	}
 	return fmt.Sprintf("Moved %s to %s.", countText(done, "task", 0, 1), d), false
+}
+
+// drawMoveTask draws the move-task screen.
+func (s *session) drawMoveTask(now time.Time) frame {
+	return newFrame(buildMoveTask(s.rows, s.cols, now, &s.moveTask))
+}
+
+// keyMoveTask acts on a key on the move-task screen.
+func (s *session) keyMoveTask(resp go3270.Response) {
+	if back, said, isError := s.moveTask.handle(resp, s.taskSource(), &s.tasks, s.logf); back {
+		s.backToTasks(said, isError)
+	}
 }

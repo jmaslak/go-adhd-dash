@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -346,4 +346,30 @@ func daysIn(month time.Time) int {
 // monthOf is midnight at the start of the first of t's month.
 func monthOf(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, t.Location())
+}
+
+// drawCalendar draws the calendar.
+func (s *session) drawCalendar(now time.Time) frame {
+	cache := s.cfg.agendaFor(s.user)
+	s.calendar.load(cache, s.cfg.AgendaRefresh, now)
+	clocks := clocksOf(prefsOf(s.cfg.Users, ownerOf(s.user)))
+	return newFrame(buildCalendar(s.rows, s.cols, s.calendar.view(now, cache != nil, clocks)))
+}
+
+// keyCalendar acts on a key on the calendar.
+func (s *session) keyCalendar(resp go3270.Response) {
+	switch resp.AID {
+	case go3270.AIDPF3:
+		s.mode = modeDashboard
+	case go3270.AIDPF4:
+		s.calendar.goTo(s.now())
+	case go3270.AIDPF7:
+		s.calendar.changeMonth(-1, s.now())
+	case go3270.AIDPF8:
+		s.calendar.changeMonth(1, s.now())
+	case go3270.AIDEnter:
+		if day, ok := calendarDayAt(s.calendar.month, resp.Row, resp.Col); ok {
+			s.calendar.selected = day
+		}
+	}
 }

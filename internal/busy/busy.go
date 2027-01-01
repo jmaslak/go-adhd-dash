@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 // Package busy drives the busy light: Luxafor flags red while a user who

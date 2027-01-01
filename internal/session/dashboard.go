@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -735,4 +735,50 @@ func truncate(s string, width int) string {
 	}
 	r := []rune(s)
 	return string(r[:width-1]) + ">"
+}
+
+// dashboardState is what one session keeps of its dashboard.
+type dashboardState struct {
+	page        int         // the page of tasks shown
+	checklistAt map[int]int // the checklists, as last shown, by row
+
+	lights  lightWatch  // the busy state shown, to redraw when it changes
+	busy    busy.Status // that state, as last drawn
+	timerAt time.Time   // when to redraw for the timer; zero for no need
+}
+
+// drawDashboard draws the dashboard.
+func (s *session) drawDashboard(now time.Time) frame {
+	light, keys := s.cfg.lightFor(s.user)
+	v := gather(s.cfg, now, s.cfg.agendaFor(s.user), s.cfg.tasksFor(s.user), ownerOf(s.user), light)
+	v.BusyKeys, v.Message = keys != nil, s.message
+	if v.HasTimer {
+		v.NoFlash = prefsOf(s.cfg.Users, ownerOf(s.user)).NoFlash
+	}
+	s.dash.timerAt = timerRedraw(v)
+	s.dash.busy = v.Busy
+	f := frame{row: dashboardCommandRow(s.rows), col: commandInputCol + 1}
+	f.screen, s.dash.page, s.totalPages, s.dash.checklistAt = buildDashboard(s.rows, s.cols, v, s.dash.page, s.lu)
+	return f
+}
+
+// keyDashboard acts on a key on the dashboard.
+func (s *session) keyDashboard(resp go3270.Response) {
+	// Each PF key does what its command does; Enter runs the command typed,
+	// and with none typed opens the checklist the cursor is on, or like
+	// Clear and anything else, just redraws.
+	typed := resp.Values[commandField]
+	if resp.AID == go3270.AIDEnter && typed == "" {
+		if id, ok := s.dash.checklistAt[resp.Row]; ok {
+			s.mode, s.checklist = modeChecklist, checklistState{owner: s.user.ID, open: id}
+		}
+		return
+	}
+	if resp.AID != go3270.AIDEnter {
+		_, keys := s.cfg.lightFor(s.user)
+		typed = pfCommand(resp.AID, keys != nil)
+	}
+	if typed != "" {
+		s.runCommand(typed)
+	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -1008,4 +1008,17 @@ func uncheckAll(store *checklist.Store, open int) error {
 		return nil // the next redraw goes to the list and says so
 	}
 	return err
+}
+
+// drawChecklist draws the checklists.
+func (s *session) drawChecklist(now time.Time) frame {
+	lists, err := s.cfg.Checklists.Load()
+	return newFrame(buildChecklist(s.rows, s.cols, now, lists, err, &s.checklist))
+}
+
+// keyChecklist acts on a key on the checklists.
+func (s *session) keyChecklist(resp go3270.Response) {
+	if s.checklist.handle(resp, s.cfg.Checklists) {
+		s.mode = modeDashboard
+	}
 }

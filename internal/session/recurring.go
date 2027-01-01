@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -734,4 +734,16 @@ func (r *recurringState) handle(resp go3270.Response, store *recurring.Store, ow
 		when = "due now"
 	}
 	return true, fmt.Sprintf("%s the recurring task %q, %s.", verb, t.Title, when), false
+}
+
+// drawRecurring draws the recurring task screen.
+func (s *session) drawRecurring(now time.Time) frame {
+	return newFrame(buildRecurring(s.rows, s.cols, now, &s.recurring))
+}
+
+// keyRecurring acts on a key on the recurring task screen.
+func (s *session) keyRecurring(resp go3270.Response) {
+	if back, said, isError := s.recurring.handle(resp, s.cfg.Recurring, s.user.ID, s.now(), s.logf); back {
+		s.backToTasks(said, isError)
+	}
 }

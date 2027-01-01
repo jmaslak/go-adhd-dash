@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -252,4 +252,17 @@ func (tt *termTestState) handle(resp go3270.Response) (back bool) {
 	tt.row, tt.col, tt.hasPosition = resp.Row, resp.Col, true
 	tt.received, tt.gotInput = resp.Values[ttField], true
 	return false
+}
+
+// drawTermTest draws the terminal test.
+func (s *session) drawTermTest(now time.Time) frame {
+	info := termInfo{Type: s.dev.TerminalType(), Rows: s.rows, Cols: s.cols, Codepage: s.dev.Codepage(), LU: s.lu}
+	return newFrame(buildTermTest(s.rows, s.cols, now, info, &s.termTest))
+}
+
+// keyTermTest acts on a key on the terminal test.
+func (s *session) keyTermTest(resp go3270.Response) {
+	if s.termTest.handle(resp) {
+		s.mode = s.settingsBack
+	}
 }

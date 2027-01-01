@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -265,4 +265,24 @@ func (p *purpleAirState) handle(resp go3270.Response, store *users.Store, u *use
 func purpleAirReason(err error) string {
 	msg := err.Error()
 	return msg[strings.LastIndex(msg, ": ")+2:]
+}
+
+// drawPurpleAir draws the PurpleAir screen.
+func (s *session) drawPurpleAir(now time.Time) frame {
+	var current *users.PurpleAir
+	if p, ok := purpleAirOf(s.cfg.Users, s.user.ID); ok {
+		current = &users.PurpleAir{APIKey: p.APIKey, Sensor: p.Index, ReadKey: p.ReadKey}
+	}
+	return newFrame(buildPurpleAir(s.rows, s.cols, now, s.user.Name, current, &s.purpleAir))
+}
+
+// keyPurpleAir acts on a key on the PurpleAir screen.
+func (s *session) keyPurpleAir(resp go3270.Response) {
+	var check PurpleAirChecker // nil, not a nil *weather.PurpleAirCache, for none
+	if s.cfg.PurpleAir != nil {
+		check = s.cfg.PurpleAir
+	}
+	if s.purpleAir.handle(resp, s.cfg.Users, s.user, check, s.logf) {
+		s.mode = s.settingsBack
+	}
 }

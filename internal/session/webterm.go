@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -168,4 +168,16 @@ func (s *webTermState) handle(resp go3270.Response, ctl Web3270Control, logf fun
 	logf("disabled the web terminal")
 	s.message = "Disabled the web terminal."
 	return false
+}
+
+// drawWebTerm draws the web terminal screen.
+func (s *session) drawWebTerm(now time.Time) frame {
+	return newFrame(buildWebTerm(s.rows, s.cols, now, s.cfg.Web3270, &s.webTerm))
+}
+
+// keyWebTerm acts on a key on the web terminal screen.
+func (s *session) keyWebTerm(resp go3270.Response) {
+	if s.webTerm.handle(resp, s.cfg.Web3270, s.logf) {
+		s.mode = modeAdmin
+	}
 }

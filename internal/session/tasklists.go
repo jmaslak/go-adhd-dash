@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -195,4 +195,16 @@ func (c *tasklistsState) handle(resp go3270.Response, store *tasklist.Store, own
 		c.message = "Tasklists saved."
 	}
 	return false
+}
+
+// drawTasklists draws the tasklists screen.
+func (s *session) drawTasklists(now time.Time) frame {
+	return newFrame(s.tasklists.build(s.rows, s.cols, now))
+}
+
+// keyTasklists acts on a key on the tasklists screen.
+func (s *session) keyTasklists(resp go3270.Response) {
+	if s.tasklists.handle(resp, s.cfg.Tasklists, s.user.ID, s.logf) {
+		s.mode = modeSettings
+	}
 }

@@ -49,13 +49,22 @@ file and checklist JSON are also moved from their old dotted names
 
 ## Layout
 
-- `main.go`: flags, startup, legacy file migration.
+- `main.go`: startup, the accept loop, shutdown. `options.go`: the flags.
+  `stores.go`: opening what the database keeps. `legacy.go`: old file
+  names. `maintenance.go`: `-backup`, `-restore`, `-tls-import-cert`.
+  Return errors from these rather than calling `log.Fatal`, which skips
+  the deferred cleanup.
 - `internal/session`: the TN3270 screens, one file per screen
   (`dashboard.go`, `checklist.go`, `recurring.go`, ...), each with its
   own `_test.go`.
-- A dashboard command is added to `commands` in
-  `internal/session/commands.go` (name, aliases, PF key, help text) and
-  handled in the command `switch` in `internal/session/session.go`.
+- A screen is a mode and an entry in `screens` in
+  `internal/session/screens.go`, with its `draw` and `key` methods in its
+  own file and its state a field of `session` (`session.go`).
+- A dashboard command is an entry in `commands` in
+  `internal/session/commands.go` (name, aliases, PF key, help text, and
+  `run`, what it does).
+- `internal/session/handle_test.go` drives whole sessions through a test
+  terminal; add a new screen to its `walkScreens`.
 - The other `internal/` packages are the backends: `agenda` and `google`
   (calendars), `tasks` (Trello), `faketrello` (a stand-in for Trello's
   API, run by `cmd/fake-trello`), `busy`, `luxafor`, `streamdeck`, `db`
@@ -72,7 +81,7 @@ file and checklist JSON are also moved from their old dotted names
   blank line (in Go, above any package comment or `//go:build` line):
 
   ```go
-  // Copyright (C) 2026 Joelle Maslak
+  // Copyright (C) 2026-2027 Joelle Maslak
   // All Rights Reserved - See License
   ```
 

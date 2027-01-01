@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -664,4 +664,30 @@ func (k *trelloKeyState) save(store *users.Store, client *users.TrelloClient, lo
 	}
 	logf("set the Trello API key %s", client.APIKey)
 	k.message = "Saved the Trello API key."
+}
+
+// drawTrello draws the user's Trello screens.
+func (s *session) drawTrello(now time.Time) frame {
+	return newFrame(s.trello.build(s.rows, s.cols, now))
+}
+
+// keyTrello acts on a key on the user's Trello screens.
+func (s *session) keyTrello(resp go3270.Response) {
+	if leave, said := s.trello.handle(resp, s.cfg.Users, s.logf); leave {
+		s.leaveSetting(said)
+	}
+}
+
+// drawTrelloKey draws the Trello API key screen.
+func (s *session) drawTrelloKey(now time.Time) frame {
+	list, client, err := s.cfg.Users.TrelloClient()
+	settings, siteErr := s.cfg.Users.Site()
+	return newFrame(buildTrelloKey(s.rows, s.cols, now, list, client, settings, errors.Join(err, siteErr), &s.trelloKey))
+}
+
+// keyTrelloKey acts on a key on the Trello API key screen.
+func (s *session) keyTrelloKey(resp go3270.Response) {
+	if s.trelloKey.handle(resp, s.cfg.Users, s.logf) {
+		s.mode = modeAdmin
+	}
 }

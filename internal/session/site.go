@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -199,4 +199,17 @@ func checkSite(site *users.Site) string {
 		return fmt.Sprintf("%q is not an email address.", c)
 	}
 	return ""
+}
+
+// drawSite draws the web site screen.
+func (s *session) drawSite(now time.Time) frame {
+	settings, err := s.cfg.Users.Site()
+	return newFrame(buildSite(s.rows, s.cols, now, settings, err, s.cfg.webListen(), &s.site))
+}
+
+// keySite acts on a key on the web site screen.
+func (s *session) keySite(resp go3270.Response) {
+	if s.site.handle(resp, s.cfg.Users, s.logf) {
+		s.mode = modeAdmin
+	}
 }

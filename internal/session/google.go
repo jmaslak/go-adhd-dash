@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -811,4 +811,30 @@ func (g *googleClientState) save(store *users.Store, client *users.GoogleClient,
 	}
 	logf("set the Google client %s", client.ClientID)
 	g.message = "Saved the Google client."
+}
+
+// drawGoogle draws the Google calendar screens.
+func (s *session) drawGoogle(now time.Time) frame {
+	return newFrame(s.google.build(s.rows, s.cols, now))
+}
+
+// keyGoogle acts on a key on the Google calendar screens.
+func (s *session) keyGoogle(resp go3270.Response) {
+	if leave, said := s.google.handle(resp, s.cfg.Users, s.logf); leave {
+		s.leaveSetting(said)
+	}
+}
+
+// drawGoogleClient draws the Google client screen.
+func (s *session) drawGoogleClient(now time.Time) frame {
+	list, client, err := s.cfg.Users.GoogleClient()
+	settings, siteErr := s.cfg.Users.Site()
+	return newFrame(buildGoogleClient(s.rows, s.cols, now, list, client, settings, errors.Join(err, siteErr), &s.googleClient))
+}
+
+// keyGoogleClient acts on a key on the Google client screen.
+func (s *session) keyGoogleClient(resp go3270.Response) {
+	if s.googleClient.handle(resp, s.cfg.Users, s.logf) {
+		s.mode = modeAdmin
+	}
 }

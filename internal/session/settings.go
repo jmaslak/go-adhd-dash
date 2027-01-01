@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -152,4 +152,87 @@ func settingsChoice(resp go3270.Response) (command string, leave bool, message s
 		}
 	}
 	return "", false, fmt.Sprintf("There is no option %q.", typed)
+}
+
+// openSetting opens the screen of one of the user's own settings, by its
+// command (see settingsOptions), to go back to back; or says why it cannot.
+func (s *session) openSetting(command string, back screenMode) {
+	s.settingsBack = back
+	noUsers := s.user == nil || s.cfg.Users == nil
+	switch command {
+	case "google":
+		g, why := startGoogle(s.cfg.Users, ownerOf(s.user), s.cfg.webListen() != "")
+		if why != "" {
+			s.message = why
+			return
+		}
+		s.mode, s.google = modeGoogle, g
+	case "password":
+		if noUsers {
+			s.message = "There is no user database to keep a password in."
+			return
+		}
+		s.mode, s.password = modePassword, passwordState{}
+	case "preferences":
+		if noUsers {
+			s.message = "There is no user database to keep preferences in."
+			return
+		}
+		s.mode, s.preferences = modePreferences, preferencesState{}
+	case "tasklists":
+		if s.user == nil || s.cfg.Tasklists == nil {
+			s.message = "Tasklists are not available."
+			return
+		}
+		lists, err := s.cfg.Tasklists.Lists(s.user.ID)
+		if err != nil {
+			s.message = "Could not read your tasklists: " + err.Error()
+			return
+		}
+		s.mode, s.tasklists = modeTasklists, startTasklists(lists)
+	case "termtest":
+		s.mode, s.termTest = modeTermTest, termTestState{}
+	case "purpleair":
+		if noUsers {
+			s.message = "There is no user database to keep your sensor in."
+			return
+		}
+		s.mode, s.purpleAir = modePurpleAir, purpleAirState{}
+	case "apikey":
+		if noUsers {
+			s.message = "There is no user database to keep an API key in."
+			return
+		}
+		s.mode, s.apiKey = modeAPIKey, apiKeyState{}
+	case "trello":
+		t, why := startTrello(s.cfg.Users, ownerOf(s.user), s.cfg.webListen() != "", s.cfg.TrelloBaseURL)
+		if why != "" {
+			s.message = why
+			return
+		}
+		s.mode, s.trello = modeTrello, t
+	}
+}
+
+// leaveSetting goes back from one of the user's own settings to where it
+// was opened from, to say what was done there.
+func (s *session) leaveSetting(said string) {
+	s.mode, s.message, s.messageOK = s.settingsBack, said, true
+}
+
+// drawSettings draws the settings screen.
+func (s *session) drawSettings(now time.Time) frame {
+	return newFrame(buildSettings(s.rows, s.cols, now, s.user.Name, settingsStatus(s.cfg.Users, s.user.ID), s.message, !s.messageOK))
+}
+
+// keySettings acts on a key on the settings screen.
+func (s *session) keySettings(resp go3270.Response) {
+	switch command, leave, bad := settingsChoice(resp); {
+	case leave:
+		s.mode = modeDashboard
+	case command != "":
+		s.openSetting(command, modeSettings)
+	default:
+		s.message = bad
+	}
 }

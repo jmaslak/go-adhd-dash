@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -171,4 +171,21 @@ func (k *airNowKeyState) handle(resp go3270.Response, store *users.Store, check 
 	logf("set the AirNow API key")
 	k.message = "Saved; AirNow takes it."
 	return false
+}
+
+// drawAirNowKey draws the AirNow API key screen.
+func (s *session) drawAirNowKey(now time.Time) frame {
+	key, err := s.cfg.Users.AirNowKey()
+	return newFrame(buildAirNowKey(s.rows, s.cols, now, key, err, &s.airNowKey))
+}
+
+// keyAirNowKey acts on a key on the AirNow API key screen.
+func (s *session) keyAirNowKey(resp go3270.Response) {
+	var check AirNowChecker // nil, not a nil *weather.Cache, for none
+	if s.cfg.Weather != nil {
+		check = s.cfg.Weather
+	}
+	if s.airNowKey.handle(resp, s.cfg.Users, check, s.logf) {
+		s.mode = modeAdmin
+	}
 }

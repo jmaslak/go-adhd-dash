@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -69,4 +69,19 @@ func (b *browseState) handle(resp go3270.Response) (back bool, show tasks.Destin
 		b.message, b.isError = browsePrompt, true
 	}
 	return false, d, ok
+}
+
+// drawBrowse draws the Trello lists screen.
+func (s *session) drawBrowse(now time.Time) frame {
+	return newFrame(buildBrowse(s.rows, s.cols, now, &s.browse))
+}
+
+// keyBrowse acts on a key on the Trello lists screen.
+func (s *session) keyBrowse(resp go3270.Response) {
+	switch back, d, ok := s.browse.handle(resp); {
+	case back:
+		s.mode, s.tasks = modeTasks, s.ownTasks
+	case ok:
+		s.mode, s.tasks = modeTasks, taskPageState{view: newListView(s.cfg.screenBackend(s.user), d)}
+	}
 }

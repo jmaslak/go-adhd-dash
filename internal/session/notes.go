@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -386,4 +386,50 @@ func (n *notesState) answer(aid go3270.AID, save func(ctx context.Context, was *
 	}
 	logf("changed the notes of task %q", n.title)
 	return true, &notes
+}
+
+// openNotes opens the notes screen for the task, called title, on the
+// screen shown, to come back to it.
+func (s *session) openNotes(title, notes string) {
+	s.notesOf, s.mode, s.notes = s.mode, modeNotes, startNotes(title, notes, s.codepage)
+}
+
+// drawNotes draws the notes screen.
+func (s *session) drawNotes(now time.Time) frame {
+	return newFrame(s.notes.build(s.rows, s.cols, now))
+}
+
+// keyNotes acts on a key on the notes screen.
+func (s *session) keyNotes(resp go3270.Response) {
+	src := s.taskSource()
+	back, saved := s.notes.handle(resp, func(ctx context.Context, was *string, notes string) error {
+		if src == nil {
+			return errors.New("changing notes is not available")
+		}
+		return src.SetNotes(ctx, s.tasks.detailsOf, was, notes)
+	}, s.logf)
+	if back {
+		s.mode = s.notesOf
+	}
+	if saved != nil {
+		s.notesSaved(*saved)
+	}
+}
+
+// notesSaved shows notes, as saved, on the task's own screen, and says so
+// there.
+func (s *session) notesSaved(notes string) {
+	const said = "Saved the notes."
+	if s.notesOf == modeEntry {
+		l := &s.entry
+		l.entry.Notes, l.was.Notes, l.message, l.isError = notes, notes, said, false
+		return
+	}
+	d := &s.taskDetails
+	d.details.Notes, d.message, d.isError = notes, said, false
+	// As Trello has them now: if it tidied them, editing them again would
+	// find them changed.
+	if fresh := startDetails(s.cfg.screenBackend(s.user), s.tasks.detailsOf); fresh.err == nil {
+		d.details = fresh.details
+	}
 }

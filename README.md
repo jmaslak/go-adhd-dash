@@ -109,6 +109,24 @@ the same place). Busy-indicator's old usbhid quirk
 (`/etc/modprobe.d/luxafor.conf`), which leaves the flag no `/dev/hidraw`
 node, is set aside likewise; the flag must then be plugged in again.
 
+`move-to-prod.sh` does that on another machine: it copies this checkout
+there and runs `install-ubuntu.sh`, which builds it and asks for your `sudo`
+password:
+
+```
+./move-to-prod.sh                 # to busy.antelope.net
+./move-to-prod.sh host [path]     # or another, its checkout at path
+```
+
+Only what is on GitHub's `main` is deployed, so that an old checkout does
+not take away work already in use. It stops, with nothing copied, if there
+are changes not committed, if the checkout is behind GitHub's `main` or has
+commits not pushed, or if the server's copy has files this one does not,
+which it lists. Those are either left from before they were removed here,
+and can break the build, or work done on the server; it never deletes them.
+Edits made on the server to files that are also here are overwritten. The
+server's `.git` and the programs built there are left alone.
+
 ### Backups
 
 `-backup`, or admin menu option `8`, saves the configuration and data,
@@ -1638,7 +1656,10 @@ whoever reads it. User names may not hold control characters at all.
 
 ## Layout
 
-- `main.go`: flags, background watchers, and the accept loop.
+- `main.go`: background watchers and the accept loop; beside it,
+  `options.go` (the flags), `stores.go` (the database), `legacy.go` (files
+  under their old names) and `maintenance.go` (backups, restoring and
+  importing certificates).
 - `internal/session`: per-connection TN3270 session and dashboard rendering.
 - `internal/busy`: the busy light's logic and control port, and each
   other user's busy state.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -476,4 +476,22 @@ func (t *timerState) handle(resp go3270.Response, now time.Time, store *timers.S
 		}
 	}
 	return true, ""
+}
+
+// drawTimer draws the timer.
+func (s *session) drawTimer(now time.Time) frame {
+	// Counting down and done redraw each second. So does asking, keeping
+	// what is typed, to follow a timer started in another session, when
+	// there is one kept for them all; a step changed there is drawn afresh.
+	afresh := s.timer.sync(s.cfg.Timers, s.user.ID, now, s.logf)
+	f := newFrame(buildTimer(s.rows, s.cols, now, &s.timer, prefsOf(s.cfg.Users, s.user.ID)))
+	f.afresh, f.still = afresh, s.timer.step == timerAsk && s.cfg.Timers == nil
+	return f
+}
+
+// keyTimer acts on a key on the timer.
+func (s *session) keyTimer(resp go3270.Response) {
+	if back, said := s.timer.handle(resp, s.now(), s.cfg.Timers, s.user.ID, s.logf); back {
+		s.mode, s.message = modeDashboard, said
+	}
 }

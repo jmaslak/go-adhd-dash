@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -756,4 +756,21 @@ func buildDeleteUsersConfirm(rows, cols int, now time.Time, p *usersPending) go3
 	}
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: "Press PF4 to delete, or PF3 to go back without saving anything.", Color: go3270.White, Intense: true}})...)
 	return append(screen, go3270.Field{Row: rows - 1, Col: 0, Color: go3270.Blue, Content: truncate("PF3=Back PF4=Delete", cols-1)})
+}
+
+// drawUsers draws the user editor.
+func (s *session) drawUsers(now time.Time) frame {
+	var list []users.User
+	err := errors.New("there is no user database")
+	if s.cfg.Users != nil {
+		list, _, err = s.cfg.Users.Load()
+	}
+	return newFrame(buildUsers(s.rows, s.cols, now, list, err, &s.users))
+}
+
+// keyUsers acts on a key on the user editor.
+func (s *session) keyUsers(resp go3270.Response) {
+	if s.users.handle(resp, s.cfg.Users, s.logf) {
+		s.mode = modeAdmin
+	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -269,4 +269,16 @@ func (s *tlsState) save(ctl TLSControl, typed string, logf func(string, ...any))
 	}
 	logf("set the TLS domain to %s", got)
 	s.message = "TLS is on for " + got + "."
+}
+
+// drawTLS draws the TLS screen.
+func (s *session) drawTLS(now time.Time) frame {
+	return newFrame(buildTLS(s.rows, s.cols, now, s.cfg.TLS, &s.tls))
+}
+
+// keyTLS acts on a key on the TLS screen.
+func (s *session) keyTLS(resp go3270.Response) {
+	if s.tls.handle(resp, s.cfg.TLS, s.logf) {
+		s.mode = modeAdmin
+	}
 }

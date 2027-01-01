@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -286,4 +286,20 @@ func wholeNumber(x float64) string {
 		r = 0 // drops the sign of -0
 	}
 	return fmt.Sprintf("%.0f", r)
+}
+
+// drawWeather draws the weather.
+func (s *session) drawWeather(now time.Time) frame {
+	// Redrawn on the timer, as the calendar is, showing a forecast read
+	// again in the background once it is old.
+	prefs := prefsOf(s.cfg.Users, ownerOf(s.user))
+	place, imperial := placeOf(prefs), imperialFor(prefs)
+	return newFrame(buildWeather(s.rows, s.cols, now, place, imperial, s.cfg.Weather.Snapshot(place, imperial), s.cfg.purpleAirFor(s.user)))
+}
+
+// keyWeather acts on a key on the weather.
+func (s *session) keyWeather(resp go3270.Response) {
+	if resp.AID == go3270.AIDPF3 {
+		s.mode = modeDashboard
+	}
 }

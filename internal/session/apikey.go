@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -152,4 +152,17 @@ func (k *apiKeyState) handle(resp go3270.Response, store *users.Store, u *users.
 	logf("%q made an API key", u.Name)
 	k.url, k.message = web.APITasksURL(site.BaseURL, key), "Made your API key."
 	return false
+}
+
+// drawAPIKey draws the API key screen.
+func (s *session) drawAPIKey(now time.Time) frame {
+	has, err := hasAPIKey(s.cfg.Users, s.user.ID)
+	return s.confirmFrame(buildAPIKey(s.rows, s.cols, now, s.user.Name, has, err, &s.apiKey))
+}
+
+// keyAPIKey acts on a key on the API key screen.
+func (s *session) keyAPIKey(resp go3270.Response) {
+	if s.apiKey.handle(resp, s.cfg.Users, s.user, s.cfg.webListen() != "", s.logf) {
+		s.mode = s.settingsBack
+	}
 }

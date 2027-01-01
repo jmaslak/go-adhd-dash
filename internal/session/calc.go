@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -505,4 +505,20 @@ func buildCalc(rows, cols int, now time.Time, c *calcState) (screen go3270.Scree
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: message, Color: color, Intense: c.isError}})...)
 	screen = append(screen, go3270.Field{Row: rows - 1, Col: 0, Color: go3270.Blue, Content: truncate(m.help, cols-1)})
 	return screen, inputRow, 6
+}
+
+// drawCalc draws the calculator.
+func (s *session) drawCalc(now time.Time) frame {
+	return newFrame(buildCalc(s.rows, s.cols, now, &s.calc))
+}
+
+// keyCalc acts on a key on the calculator.
+func (s *session) keyCalc(resp go3270.Response) {
+	switch {
+	case !s.calc.handle(resp):
+	case s.user != nil && s.user.Restricted:
+		s.logOff("Logged off. Goodbye.")
+	default:
+		s.mode = modeDashboard
+	}
 }

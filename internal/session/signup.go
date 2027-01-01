@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -14,6 +14,7 @@ import (
 
 	"github.com/racingmars/go3270"
 
+	"github.com/jmaslak/go-adhd-dash/internal/audit"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
@@ -155,4 +156,17 @@ func (s *signupState) handle(resp go3270.Response, store *users.Store, account u
 	logf("%q signed up %q", account.Name, s.name)
 	created(s.name)
 	return true, fmt.Sprintf("Made the user %s. Connect again, and log in as %s.", s.name, s.name)
+}
+
+// drawSignup draws the sign-up screen.
+func (s *session) drawSignup(now time.Time) frame {
+	return newFrame(buildSignup(s.rows, s.cols, now, s.user.Name, &s.signup))
+}
+
+// keySignup acts on a key on the sign-up screen.
+func (s *session) keySignup(resp go3270.Response) {
+	created := func(name string) { s.audit(audit.UserCreated, name, audit.F("by", s.user.Name)) }
+	if quit, farewell := s.signup.handle(resp, s.cfg.Users, *s.user, s.logf, created); quit {
+		s.logOff(farewell)
+	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jmaslak/go-adhd-dash/internal/users"
 	"github.com/racingmars/go3270"
 )
 
@@ -351,4 +352,27 @@ func (c *chatState) handle(resp go3270.Response, chat *Chat, id uint64, name str
 		c.scroll = 0
 	}
 	return false
+}
+
+// chatName is who a session is on the chat: its user's name, or with no
+// user, before logging in, its LU name.
+func chatName(u *users.User, lu string) string {
+	if u == nil {
+		return lu
+	}
+	return u.Name
+}
+
+// drawChat draws the chat.
+func (s *session) drawChat(now time.Time) frame {
+	// A timed redraw, or one woken by a message posted, writes over the
+	// screen without erasing it, so what is typed survives.
+	return newFrame(buildChat(s.rows, s.cols, now, s.cfg.Chat, chatName(s.user, s.lu), &s.chat))
+}
+
+// keyChat acts on a key on the chat.
+func (s *session) keyChat(resp go3270.Response) {
+	if s.chat.handle(resp, s.cfg.Chat, s.id, chatName(s.user, s.lu), s.rows) {
+		s.mode = modeDashboard
+	}
 }

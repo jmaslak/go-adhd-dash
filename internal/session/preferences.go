@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -446,5 +446,21 @@ func (p *preferencesState) handleZoneList(resp go3270.Response) {
 		p.page = min(p.page+1, max(p.pages-1, 0))
 	default:
 		p.message = "PF7 and PF8 page; PF3 goes back to your preferences."
+	}
+}
+
+// drawPreferences draws the preferences screen.
+func (s *session) drawPreferences(now time.Time) frame {
+	return newFrame(buildPreferences(s.rows, s.cols, now, s.user.Name, prefsOf(s.cfg.Users, s.user.ID), &s.preferences))
+}
+
+// keyPreferences acts on a key on the preferences screen.
+func (s *session) keyPreferences(resp go3270.Response) {
+	var geo Geocoder // nil, not a nil *weather.Cache, for none
+	if s.cfg.Weather != nil {
+		geo = s.cfg.Weather
+	}
+	if back, said := s.preferences.handle(resp, s.cfg.Users, s.user, geo, s.logf); back {
+		s.leaveSetting(said)
 	}
 }

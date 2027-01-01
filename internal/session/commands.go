@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
 
 import (
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -23,32 +24,36 @@ type command struct {
 
 	// hidden leaves the command off the command list; it still works.
 	hidden bool
+
+	// run does what the command asks, with the dashboard to come back to
+	// already set as the screen.
+	run func(s *session)
 }
 
 // commands are the commands, in the order the command list shows them.
 var commands = []command{
-	{name: "tasks", aliases: []string{"task"}, key: "PF10", what: "Every task, recurring too, to complete or edit"},
-	{name: "cal", aliases: []string{"calendar"}, key: "PF9", what: "Show the calendar"},
-	{name: "calc", key: "PF4", what: "RPN calculator"},
-	{name: "dbm", what: "RPN calculator, in dBm mode"},
-	{name: "checklist", aliases: []string{"cl"}, what: "Checklists"},
-	{name: "timer", what: "Count down a time, then flash DONE"},
-	{name: "weather", aliases: []string{"wx"}, what: "The next 24 hours' weather, by the hour"},
-	{name: "busy", aliases: []string{"red"}, key: "PF1", what: "Mark yourself busy (red)"},
-	{name: "green", what: "Mark yourself available (green)"},
-	{name: "off", key: "PF2", what: "Not busy until the meetings under way end"},
-	{name: "up", aliases: []string{"prev"}, key: "PF7", what: "Previous page of tasks"},
-	{name: "down", aliases: []string{"next"}, key: "PF8", what: "Next page of tasks"},
-	{name: "refresh", key: "Enter", what: "Redraw the dashboard now"},
-	{name: "chat", key: "PF11", what: "Chat with the other sessions"},
-	{name: "settings", what: "Your settings: Google calendar, Trello, password"},
+	{name: "tasks", aliases: []string{"task"}, key: "PF10", what: "Every task, recurring too, to complete or edit", run: (*session).openTasks},
+	{name: "cal", aliases: []string{"calendar"}, key: "PF9", what: "Show the calendar", run: (*session).openCalendar},
+	{name: "calc", key: "PF4", what: "RPN calculator", run: func(s *session) { s.openCalc(false) }},
+	{name: "dbm", what: "RPN calculator, in dBm mode", run: func(s *session) { s.openCalc(true) }},
+	{name: "checklist", aliases: []string{"cl"}, what: "Checklists", run: (*session).openChecklists},
+	{name: "timer", what: "Count down a time, then flash DONE", run: (*session).openTimer},
+	{name: "weather", aliases: []string{"wx"}, what: "The next 24 hours' weather, by the hour", run: (*session).openWeather},
+	{name: "busy", aliases: []string{"red"}, key: "PF1", what: "Mark yourself busy (red)", run: func(s *session) { s.setBusy('b') }},
+	{name: "green", what: "Mark yourself available (green)", run: func(s *session) { s.setBusy('g') }},
+	{name: "off", key: "PF2", what: "Not busy until the meetings under way end", run: func(s *session) { s.setBusy('o') }},
+	{name: "up", aliases: []string{"prev"}, key: "PF7", what: "Previous page of tasks", run: func(s *session) { s.dash.page = max(s.dash.page-1, 0) }},
+	{name: "down", aliases: []string{"next"}, key: "PF8", what: "Next page of tasks", run: func(s *session) { s.dash.page++ }}, // the dashboard keeps it to the pages there are
+	{name: "refresh", key: "Enter", what: "Redraw the dashboard now", run: func(*session) {}},
+	{name: "chat", key: "PF11", what: "Chat with the other sessions", run: func(s *session) { s.mode, s.chat = modeChat, chatState{} }},
+	{name: "settings", what: "Your settings: Google calendar, Trello, password", run: (*session).openSettings},
 	// On the settings screen, and still typed directly.
-	{name: "google", aliases: []string{"gcal"}, what: "Connect your Google calendar; choose calendars", hidden: true},
-	{name: "trello", what: "Link Trello; choose the lists of your tasks", hidden: true},
-	{name: "password", aliases: []string{"passwd"}, what: "Change your password", hidden: true},
-	{name: "admin", what: "Admin menu: shut down the server"},
-	{name: "help", aliases: []string{"?"}, what: "This list of commands"},
-	{name: "exit", aliases: []string{"quit", "logoff"}, key: "PF3", what: "Disconnect"},
+	{name: "google", aliases: []string{"gcal"}, what: "Connect your Google calendar; choose calendars", hidden: true, run: func(s *session) { s.openSetting("google", modeDashboard) }},
+	{name: "trello", what: "Link Trello; choose the lists of your tasks", hidden: true, run: func(s *session) { s.openSetting("trello", modeDashboard) }},
+	{name: "password", aliases: []string{"passwd"}, what: "Change your password", hidden: true, run: func(s *session) { s.openSetting("password", modeDashboard) }},
+	{name: "admin", what: "Admin menu: shut down the server", run: (*session).openAdmin},
+	{name: "help", aliases: []string{"?"}, what: "This list of commands", run: func(s *session) { s.mode = modeHelp }},
+	{name: "exit", aliases: []string{"quit", "logoff"}, key: "PF3", what: "Disconnect", run: (*session).exit},
 }
 
 // lookupCommand finds the command typed, by name or alias, ignoring case.
@@ -153,4 +158,133 @@ func fillScreen(screen go3270.Screen, rows, cols int) go3270.Screen {
 		}
 	}
 	return out
+}
+
+// pfCommand is the command a PF key on the dashboard runs, or "" for none.
+// The busy indicator's keys do nothing without its control port, where they
+// are not offered.
+func pfCommand(aid go3270.AID, busyControl bool) string {
+	for _, c := range commands {
+		if c.key != "" && c.key != "Enter" && pfKeys[c.key] == aid {
+			if (c.name == "busy" || c.name == "off") && !busyControl {
+				return ""
+			}
+			return c.name
+		}
+	}
+	return ""
+}
+
+// pfKeys are the PF keys commands are given, by name.
+var pfKeys = map[string]go3270.AID{
+	"PF1": go3270.AIDPF1, "PF2": go3270.AIDPF2, "PF3": go3270.AIDPF3, "PF4": go3270.AIDPF4,
+	"PF5": go3270.AIDPF5, "PF7": go3270.AIDPF7, "PF8": go3270.AIDPF8, "PF9": go3270.AIDPF9,
+	"PF10": go3270.AIDPF10, "PF11": go3270.AIDPF11,
+}
+
+// runCommand does what a command typed on the dashboard or the command list
+// asks, or what the PF key doing the same asks. Unless the command goes to
+// another screen, it comes back to the dashboard.
+func (s *session) runCommand(typed string) {
+	c, ok := lookupCommand(typed)
+	if !ok {
+		s.message = fmt.Sprintf("Unknown command %q; type help.", strings.TrimSpace(typed))
+		return
+	}
+	s.mode = modeDashboard
+	c.run(s)
+}
+
+// setBusy sets the user's busy state by hand, as the busy light's key does.
+func (s *session) setBusy(key rune) {
+	if _, keys := s.cfg.lightFor(s.user); keys == nil {
+		s.message = "There is no busy light."
+	} else if err := keys.Key(key); err != nil {
+		s.message = "Could not set the busy light: " + err.Error()
+	}
+}
+
+// openTasks opens the task screen.
+func (s *session) openTasks() {
+	if s.cfg.ownTasks(s.user) == nil {
+		s.message = "No Trello lists are linked; link them in SETTINGS."
+		return
+	}
+	s.mode, s.tasks = modeTasks, taskPageState{}
+}
+
+// openCalendar opens the calendar, at today.
+func (s *session) openCalendar() {
+	s.mode = modeCalendar
+	s.calendar.goTo(s.now())
+}
+
+// openCalc opens the calculator, in dBm mode or not.
+func (s *session) openCalc(dbm bool) {
+	s.mode, s.calc.dbm = modeCalc, dbm
+}
+
+// openChecklists opens the list of checklists.
+func (s *session) openChecklists() {
+	if s.user == nil {
+		s.message = "Checklists are for a logged-in user."
+		return
+	}
+	s.mode, s.checklist = modeChecklist, checklistState{owner: s.user.ID}
+}
+
+// openTimer opens the timer.
+func (s *session) openTimer() {
+	if s.user == nil {
+		s.message = "The timer is for a logged-in user."
+		return
+	}
+	s.mode, s.timer = modeTimer, timerState{}
+}
+
+// openWeather opens the weather.
+func (s *session) openWeather() {
+	if s.cfg.Weather == nil {
+		s.message = "The weather is not available."
+		return
+	}
+	s.mode = modeWeather
+}
+
+// openSettings opens the settings screen.
+func (s *session) openSettings() {
+	if s.user == nil || s.cfg.Users == nil {
+		s.message = "There is no user database to keep your settings in."
+		return
+	}
+	s.mode = modeSettings
+}
+
+// openAdmin opens the admin menu, for an admin.
+func (s *session) openAdmin() {
+	if s.user != nil && !s.user.Admin {
+		s.message = "The admin menu is for admins."
+		return
+	}
+	s.mode = modeAdmin
+}
+
+// exit ends the session at once, with no farewell.
+func (s *session) exit() {
+	s.loggedOut, s.quit = true, true
+}
+
+// drawHelp draws the command list.
+func (s *session) drawHelp(now time.Time) frame {
+	return newFrame(buildHelp(s.rows, s.cols, now, s.message))
+}
+
+// keyHelp acts on a key on the command list.
+func (s *session) keyHelp(resp go3270.Response) {
+	switch typed := resp.Values[commandField]; {
+	case resp.AID == go3270.AIDPF3:
+		s.mode = modeDashboard
+	case resp.AID == go3270.AIDEnter && typed != "":
+		s.runCommand(typed)
+	}
 }

@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -664,4 +665,97 @@ func (tp *taskPageState) handleConfirm(resp go3270.Response, src TaskSource, log
 	}
 	tp.confirming = nil
 	return true
+}
+
+// taskBackend is c as a CardBackend, nil (not a nil *tasks.Cache in an
+// interface) when c is nil.
+func taskBackend(c *tasks.Cache) CardBackend {
+	if c == nil {
+		return nil
+	}
+	return c
+}
+
+// taskSource is what the session's task screen shows and changes; nil for
+// nothing.
+func (s *session) taskSource() TaskSource {
+	return s.tasks.source(s.cfg.ownTasks(s.user))
+}
+
+// backToTasks goes back to the task screen, to say what was done there.
+func (s *session) backToTasks(said string, isError bool) {
+	s.mode, s.tasks.message, s.tasks.isError = modeTasks, said, isError
+}
+
+// drawTasks draws the task screen.
+func (s *session) drawTasks(now time.Time) frame {
+	snap := tasks.Snapshot{Err: errors.New("no Trello lists are linked")}
+	if src := s.taskSource(); src != nil {
+		snap = src.Snapshot()
+	}
+	s.shownTasks = snap.Tasks
+	var f frame
+	f.screen, s.tasks.page, s.totalPages, f.row, f.col = buildTaskList(s.rows, s.cols, now, snap, &s.tasks)
+	return f
+}
+
+// keyTasks acts on a key on the task screen.
+func (s *session) keyTasks(resp go3270.Response) {
+	backend := s.cfg.screenBackend(s.user)
+	src := s.taskSource()
+	fail := func(why string) { s.tasks.message, s.tasks.isError = why, true }
+	switch s.tasks.handleList(resp, s.shownTasks, s.totalPages, src, s.logf) {
+	case taskListLeave:
+		s.mode = modeDashboard
+		if s.tasks.view != nil {
+			s.mode = modeBrowse // the lists, the one shown still selected
+		}
+	case taskListConfirm:
+		s.mode = modeConfirm
+	case taskListAdd:
+		if s.tasks.adder(backend) == nil {
+			fail("Link Trello in SETTINGS to add tasks to it; PF2 adds a recurring task.")
+			return
+		}
+		s.mode, s.addTask = modeAddTask, addTaskState{}
+	case taskListMove:
+		s.mode, s.moveTask = modeMoveTask, startMove(src, s.tasks.moving)
+	case taskListDetails:
+		if inTasklist(s.tasks.detailsOf) {
+			s.mode, s.entry = modeEntry, startEntry(*s.tasks.detailsOf.Entry)
+			return
+		}
+		if r, ok := recurringOf(s.tasks.detailsOf); ok {
+			s.mode, s.recurring = modeRecurring, startRecurring(s.cfg.Recurring, s.user.ID, r.ID)
+			return
+		}
+		s.mode, s.taskDetails = modeTaskDetails, startDetails(backend, s.tasks.detailsOf)
+	case taskListRecurring:
+		if s.cfg.Recurring == nil || s.user == nil {
+			fail("Recurring tasks are not available.")
+			return
+		}
+		s.mode, s.recurring = modeRecurring, startRecurring(s.cfg.Recurring, s.user.ID, 0)
+	case taskListBrowse:
+		if backend == nil {
+			fail("No Trello lists are linked; link them in SETTINGS.")
+			return
+		}
+		if s.tasks.view == nil {
+			s.ownTasks, s.browse = s.tasks, startBrowse(backend)
+		}
+		s.mode = modeBrowse
+	}
+}
+
+// drawConfirm draws the confirmation for completing tasks.
+func (s *session) drawConfirm(now time.Time) frame {
+	return s.confirmFrame(buildTaskConfirm(s.rows, s.cols, now, &s.tasks))
+}
+
+// keyConfirm acts on a key on the confirmation for completing tasks.
+func (s *session) keyConfirm(resp go3270.Response) {
+	if s.tasks.handleConfirm(resp, s.taskSource(), s.logf) {
+		s.mode = modeTasks
+	}
 }

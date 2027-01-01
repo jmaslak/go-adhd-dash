@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -265,4 +265,39 @@ func (u userTasks) Add(ctx context.Context, title string, due time.Time, d tasks
 		return 0, errNoTrello
 	}
 	return u.trello.Add(ctx, title, due, d)
+}
+
+// drawEntry draws the screen of a task on a tasklist.
+func (s *session) drawEntry(now time.Time) frame {
+	return newFrame(buildEntry(s.rows, s.cols, now, &s.entry))
+}
+
+// keyEntry acts on a key on the screen of a task on a tasklist.
+func (s *session) keyEntry(resp go3270.Response) {
+	l := &s.entry
+	switch resp.AID {
+	case go3270.AIDPF3:
+		s.mode = modeTasks
+	case go3270.AIDEnter:
+		if l.save(resp.Values, s.cfg.Tasklists, s.user.ID, s.logf) {
+			s.staleView()
+			s.backToTasks("Saved the task.", false)
+		}
+	case go3270.AIDPF4:
+		l.keepTyped(resp.Values)
+		l.message, l.isError = "", false
+		s.openNotes(l.was.Title, l.entry.Notes)
+	case go3270.AIDPF6:
+		l.keepTyped(resp.Values)
+		l.stay(s.cfg.Tasklists, s.user.ID, s.logf)
+		s.staleView()
+	}
+}
+
+// staleView has the list shown on the task screen in place of the user's
+// own tasks, if there is one, read again, as a task on it has changed.
+func (s *session) staleView() {
+	if s.tasks.view != nil {
+		s.tasks.view.stale = true
+	}
 }

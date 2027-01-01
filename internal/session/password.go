@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -141,4 +142,25 @@ func (p *passwordState) handle(resp go3270.Response, store *users.Store, u *user
 	logf("%q changed their password", u.Name)
 	p.changed = true
 	return true, "Your password is changed."
+}
+
+// drawPassword draws the password screen.
+func (s *session) drawPassword(now time.Time) frame {
+	return newFrame(buildPassword(s.rows, s.cols, now, s.user.Name, &s.password))
+}
+
+// keyPassword acts on a key on the password screen.
+func (s *session) keyPassword(resp go3270.Response) {
+	leave, said := s.password.handle(resp, s.cfg.Users, s.user, s.logf)
+	switch {
+	case !leave:
+	case s.password.forced && s.password.changed:
+		s.logIn(*s.user, false)
+		s.message = said
+	case s.password.forced:
+		// Leaving without changing the default password logs off.
+		s.logOff(cmp.Or(said, "Logged off. Goodbye."))
+	default:
+		s.leaveSetting(said)
+	}
 }

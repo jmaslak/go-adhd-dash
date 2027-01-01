@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -422,4 +422,19 @@ func (d *taskDetailsState) setDue(src TaskSource, due time.Time, logf func(strin
 		said = "Due " + shown + "."
 	}
 	d.message = strings.TrimSpace(d.message + " " + said)
+}
+
+// drawTaskDetails draws the task details screen.
+func (s *session) drawTaskDetails(now time.Time) frame {
+	return newFrame(buildTaskDetails(s.rows, s.cols, now, &s.taskDetails))
+}
+
+// keyTaskDetails acts on a key on the task details screen.
+func (s *session) keyTaskDetails(resp go3270.Response) {
+	d := &s.taskDetails
+	if d.handle(resp, s.taskSource(), s.now().Location(), s.logf) {
+		s.mode = modeTasks
+	} else if resp.AID == go3270.AIDPF4 && d.err == nil {
+		s.openNotes(d.title(), d.details.Notes)
+	}
 }

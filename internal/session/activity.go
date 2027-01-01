@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -459,93 +459,38 @@ func (a *activityState) handleConfirm(resp go3270.Response, activity *Activity, 
 // from the activity viewer.
 const terminatedFarewell = "This session was terminated by an administrator. Goodbye."
 
-// screenName names the screen a session in mode shows, for the activity
-// viewer.
-func screenName(mode int, cl *checklistState, calc *calcState) string {
-	switch mode {
-	case modeCalendar:
-		return "Calendar"
-	case modeTasks:
-		return "Task list"
-	case modeConfirm:
-		return "Complete tasks"
-	case modeCalc:
-		if calc.dbm {
-			return "dBm calculator"
-		}
-		return "Calculator"
-	case modeChecklist:
-		switch {
-		case cl.open == 0:
-			return "Checklists"
-		case cl.openName != "":
-			return "Checklist: " + cl.openName
-		}
-		return "Checklist"
-	case modeHelp:
-		return "Help"
-	case modeGoogle:
-		return "Google calendar"
-	case modeGoogleClient:
-		return "Google client"
-	case modeSite:
-		return "Web site"
-	case modeTrello:
-		return "Trello"
-	case modeTrelloKey:
-		return "Trello API key"
-	case modePassword:
-		return "Change password"
-	case modeAdmin:
-		return "Admin menu"
-	case modeShutdownConfirm:
-		return "Shut down"
-	case modeAddTask:
-		return "Add task"
-	case modeEntry:
-		return "Tasklist task"
-	case modeRecurring:
-		return "Recurring task"
-	case modeMoveTask:
-		return "Move tasks"
-	case modeSettings:
-		return "Settings"
-	case modeBrowse:
-		return "Trello lists"
-	case modeSignup:
-		return "Sign up"
-	case modeTimer:
-		return "Timer"
-	case modeWeather:
-		return "Weather"
-	case modeAirNowKey:
-		return "AirNow API key"
-	case modePurpleAir:
-		return "PurpleAir"
-	case modeNotes:
-		return "Task notes"
-	case modeAPIKey:
-		return "API key"
-	case modeTasklists:
-		return "Tasklists"
-	case modePreferences:
-		return "Preferences"
-	case modeTermTest:
-		return "Terminal test"
-	case modeTaskDetails:
-		return "Task details"
-	case modeActivity:
-		return "Activity viewer"
-	case modeTerminateConfirm:
-		return "Terminate sessions"
-	case modeChat:
-		return "Chat"
-	case modeClearChatConfirm:
-		return "Clear chat"
-	case modeUsers:
-		return "Users"
-	case modeLogin:
-		return "Login"
+// drawActivity draws the activity viewer.
+func (s *session) drawActivity(now time.Time) frame {
+	// Redrawn on the timer like the dashboard, keeping what has been typed,
+	// and each session in its row so that marks typed stay beside theirs.
+	if s.timedOut {
+		s.shownSessions = keepRows(s.shownSessions, s.cfg.Activity.List())
+	} else {
+		s.shownSessions = s.cfg.Activity.List()
 	}
-	return "Dashboard"
+	var f frame
+	f.screen, s.totalPages, f.row, f.col = buildActivity(s.rows, s.cols, now, s.shownSessions, s.id, &s.activity)
+	return f
+}
+
+// keyActivity acts on a key on the activity viewer.
+func (s *session) keyActivity(resp go3270.Response) {
+	switch leave, confirm := s.activity.handleList(resp, s.shownSessions, s.totalPages); {
+	case leave:
+		s.mode = modeAdmin
+	case confirm:
+		s.mode = modeTerminateConfirm
+	}
+}
+
+// drawTerminateConfirm draws the confirmation for terminating sessions.
+func (s *session) drawTerminateConfirm(now time.Time) frame {
+	return s.confirmFrame(buildTerminateConfirm(s.rows, s.cols, now, s.id, &s.activity))
+}
+
+// keyTerminateConfirm acts on a key on the confirmation for terminating sessions.
+func (s *session) keyTerminateConfirm(resp go3270.Response) {
+	if s.activity.handleConfirm(resp, s.cfg.Activity, s.logf) {
+		s.mode = modeActivity
+	}
 }

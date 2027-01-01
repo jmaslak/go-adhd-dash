@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -219,7 +219,7 @@ func TestTerminateConfirm(t *testing.T) {
 
 func TestScreenName(t *testing.T) {
 	for _, c := range []struct {
-		mode int
+		mode screenMode
 		cl   checklistState
 		calc calcState
 		want string

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/racingmars/go3270"
 
+	"github.com/jmaslak/go-adhd-dash/internal/audit"
 	"github.com/jmaslak/go-adhd-dash/internal/bigtext"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
@@ -234,4 +236,27 @@ func (l *loginState) handle(resp go3270.Response, store *users.Store, logf func(
 func buildFarewell(cols int, now time.Time, text string) go3270.Screen {
 	screen := titleFields(cols, dashboardTitle, now)
 	return append(screen, placeLine(2, cols, line{{Content: text, Color: go3270.Yellow, Intense: true}})...)
+}
+
+// drawLogin draws the login screen.
+func (s *session) drawLogin(now time.Time) frame {
+	return newFrame(buildLogin(s.rows, s.cols, now, s.lu, &s.login))
+}
+
+// keyLogin acts on a key on the login screen.
+func (s *session) keyLogin(resp go3270.Response) {
+	failures := s.login.failures
+	u, quit, farewell := s.login.handle(resp, s.cfg.Users, s.logf)
+	if s.login.failures > failures {
+		s.audit(audit.LoginFailed, s.login.name, audit.F("try", strconv.Itoa(s.login.failures)), audit.F("reason", s.login.failReason))
+	}
+	if u != nil {
+		s.audit(audit.Login, u.Name)
+	}
+	switch {
+	case quit:
+		s.end(farewell)
+	case u != nil:
+		s.logIn(*u, s.login.mustChange)
+	}
 }

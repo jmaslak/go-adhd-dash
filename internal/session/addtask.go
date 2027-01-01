@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Joelle Maslak
+// Copyright (C) 2026-2027 Joelle Maslak
 // All Rights Reserved - See License
 
 package session
@@ -208,4 +208,25 @@ func (a *addTaskState) handle(resp go3270.Response, adder TaskAdder, loc *time.L
 		return false, ""
 	}
 	return true, fmt.Sprintf("Added %s to %s.", taskName(tasks.Task{Title: title}), d)
+}
+
+// taskAdder adds tasks for the session's add-task screen; nil for none.
+func (s *session) taskAdder() TaskAdder {
+	return s.tasks.adder(s.cfg.screenBackend(s.user))
+}
+
+// drawAddTask draws the add-task screen.
+func (s *session) drawAddTask(now time.Time) frame {
+	return newFrame(buildAddTask(s.rows, s.cols, now, s.taskAdder(), &s.addTask))
+}
+
+// keyAddTask acts on a key on the add-task screen.
+func (s *session) keyAddTask(resp go3270.Response) {
+	if leave, added := s.addTask.handle(resp, s.taskAdder(), s.now().Location()); leave {
+		s.mode = modeTasks
+		if added != "" {
+			s.tasks.message, s.tasks.isError = added, false
+			s.logf("%s", added)
+		}
+	}
 }
