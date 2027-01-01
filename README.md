@@ -125,7 +125,8 @@ commits not pushed, or if the server's copy has files this one does not,
 which it lists. Those are either left from before they were removed here,
 and can break the build, or work done on the server; it never deletes them.
 Edits made on the server to files that are also here are overwritten. The
-server's `.git` and the programs built there are left alone.
+server's `.git`, its `build` directory and the programs built there are left
+alone.
 
 ### Backups
 

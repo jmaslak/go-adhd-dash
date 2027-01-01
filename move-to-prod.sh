@@ -44,9 +44,9 @@ doit() {
     cd "$(dirname "$0")"
     check_current
 
-    # The server's repository is its own, and what git ignores is built, not
-    # source; neither is copied.
-    local copy=(rsync -avz --exclude=/.git --exclude-from=.gitignore)
+    # The server's repository and build directory are its own, and what git
+    # ignores is built, not source; none of them is copied, or minded there.
+    local copy=(rsync -avz --exclude=/.git --exclude=/build/ --exclude-from=.gitignore)
 
     # A file only on the server is one since removed here, which could break
     # the build, or work done there and never committed. Only a person can
