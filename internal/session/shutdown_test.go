@@ -141,12 +141,12 @@ func TestAdminMenu(t *testing.T) {
 		{go3270.AIDEnter, "2", adminActivity, false},
 		{go3270.AIDEnter, "3", adminClearChat, false},
 		{go3270.AIDEnter, "4", adminUsers, false},
-		{go3270.AIDEnter, "8", adminBackup, false},
+		{go3270.AIDEnter, "7", adminBackup, false},
 		{go3270.AIDEnter, "", adminStay, false},
-		{go3270.AIDEnter, "9", adminTLS, false},
-		{go3270.AIDEnter, "10", adminWebTerm, false},
-		{go3270.AIDEnter, "11", adminAirNowKey, false},
-		{go3270.AIDEnter, "12", adminStay, true},
+		{go3270.AIDEnter, "8", adminTLS, false},
+		{go3270.AIDEnter, "9", adminWebTerm, false},
+		{go3270.AIDEnter, "10", adminAirNowKey, false},
+		{go3270.AIDEnter, "11", adminStay, true},
 		{go3270.AIDPF4, "1", adminStay, false},
 	} {
 		action, msg := adminChoice(go3270.Response{AID: c.aid, Values: map[string]string{adminOptionField: c.typed}})
@@ -193,7 +193,7 @@ func TestAdminBackup(t *testing.T) {
 	// The menu shows it, and a message that long fits on a Model 2.
 	s, _, _ := buildAdmin(24, 80, time.Now(), "Backed up to adhd-dash-20261002-174428.tar.gz in /var/lib/adhd-dash/backup.", true, 1)
 	text := strings.Join(screenText(t, s, 24, 80), "\n")
-	for _, want := range []string{"8 Back up the users and checklists", "in /var/lib/adhd-dash/backup."} {
+	for _, want := range []string{"7 Back up the users and checklists", "in /var/lib/adhd-dash/backup."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("admin menu lacks %q:\n%s", want, text)
 		}

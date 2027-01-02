@@ -18,9 +18,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/google"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
-	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
@@ -109,14 +107,6 @@ type usersState struct {
 	// tasklists keeps the tasklists, a deleted user's deleted with them;
 	// nil for none.
 	tasklists *tasklist.Store
-
-	// returns keeps which cards go back at midnight, a deleted user's
-	// deleted with them; nil for none.
-	returns *returns.Store
-
-	// trelloBaseURL is the Trello API's address, for withdrawing a deleted
-	// user's token; "" for Trello's own.
-	trelloBaseURL string
 
 	message string
 	isError bool
@@ -411,7 +401,6 @@ type usersResult struct {
 	removed         []string
 	removedIDs      []int
 	revoke          []string // the Google refresh tokens of the users removed
-	revokeTrello    []tasks.Config
 	changedPassword string
 	added           string
 }
@@ -424,9 +413,6 @@ func applyEdit(list *[]users.User, e usersEdit, passwordFor int, hash string, ne
 			r.removed, r.removedIDs = append(r.removed, x.Name), append(r.removedIDs, x.ID)
 			if x.Google != nil && x.Google.RefreshToken != "" {
 				r.revoke = append(r.revoke, x.Google.RefreshToken)
-			}
-			if x.Trello != nil && x.Trello.Token != "" {
-				r.revokeTrello = append(r.revokeTrello, tasks.Config{APIKey: x.Trello.APIKey, Token: x.Trello.Token})
 			}
 		}
 		return e.deletes[x.ID]
@@ -636,13 +622,6 @@ func (u *usersState) commit(store *users.Store, e usersEdit, passwordFor int, ha
 			said = append(said, "Removed "+countText(n, "tasklist task", 0, 1)+".")
 		}
 	}
-	// And which of their cards were to go back, said only if they cannot be.
-	if u.returns != nil && len(r.removedIDs) > 0 {
-		if _, err := u.returns.RemoveOwned(func(owner int) bool { return slices.Contains(r.removedIDs, owner) }); err != nil {
-			logf("could not remove the removed users' returns: %v", err)
-			said = append(said, "Could not remove which of their cards go back: "+err.Error()+".")
-		}
-	}
 	// A user's Google calendar goes with them: the link was in their entry,
 	// and Google is asked to withdraw the authorization it held.
 	for _, token := range r.revoke {
@@ -655,18 +634,6 @@ func (u *usersState) commit(store *users.Store, e usersEdit, passwordFor int, ha
 			continue
 		}
 		logf("withdrew a removed user's Google authorization")
-	}
-	for _, tc := range r.revokeTrello {
-		tc.BaseURL = u.trelloBaseURL
-		ctx, cancel := context.WithTimeout(context.Background(), googleWait)
-		err := tasks.Revoke(ctx, tc)
-		cancel()
-		if err != nil {
-			logf("could not withdraw a removed user's Trello token: %v", err)
-			said = append(said, "Trello could not be told to withdraw a removed user's token ("+err.Error()+").")
-			continue
-		}
-		logf("withdrew a removed user's Trello token")
 	}
 	if r.changedPassword != "" {
 		logf("changed the password of %q", r.changedPassword)
@@ -732,9 +699,6 @@ func buildDeleteUsersConfirm(rows, cols int, now time.Time, p *usersPending) go3
 		}
 		if x.Google != nil {
 			with = append(with, "their Google calendar")
-		}
-		if x.Trello != nil {
-			with = append(with, "their Trello link")
 		}
 		if len(with) > 0 {
 			last := len(with) - 1

@@ -58,7 +58,7 @@ func TestHelpScreen(t *testing.T) {
 		}
 	}
 	// Hidden from the list, on the settings screen, but still commands.
-	for _, name := range []string{"google", "gcal", "trello", "password", "passwd"} {
+	for _, name := range []string{"google", "gcal", "password", "passwd"} {
 		if c, ok := lookupCommand(strings.ToUpper(name)); !ok || !c.hidden {
 			t.Errorf("%s: found %v, %+v; want a hidden command", name, ok, c)
 		}

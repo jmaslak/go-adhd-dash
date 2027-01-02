@@ -26,7 +26,7 @@ func (f *fakeWeb3270) Status() web3270.Status {
 	case f.enabled && f.domain != "" && f.bin != "":
 		st.Running, st.Domain = true, f.domain
 	case f.enabled && f.domain == "":
-		st.Problem = "no TLS domain is set (admin menu option 9)"
+		st.Problem = "no TLS domain is set (admin menu option 8)"
 	}
 	return st
 }

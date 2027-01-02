@@ -136,11 +136,11 @@ func TestAirNowKey(t *testing.T) {
 }
 
 func TestAdminAirNowOption(t *testing.T) {
-	if action, _ := adminChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{adminOptionField: "11"}}); action != adminAirNowKey {
-		t.Errorf("11: %v", action)
+	if action, _ := adminChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{adminOptionField: "10"}}); action != adminAirNowKey {
+		t.Errorf("10: %v", action)
 	}
 	s, _, _ := buildAdmin(24, 80, now, "", false, 1)
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, " 11 AirNow API key") {
-		t.Errorf("menu lacks option 11:\n%s", text)
+	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, " 10 AirNow API key") {
+		t.Errorf("menu lacks option 10:\n%s", text)
 	}
 }

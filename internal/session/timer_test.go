@@ -367,7 +367,7 @@ func TestDashboardTimer(t *testing.T) {
 	// always are, and it is "".
 	row := func(at time.Time, owner int) string {
 		t.Helper()
-		s, _, _, _ := buildDashboard(24, 80, gather(cfg, at, nil, nil, owner, nil), 0, "")
+		s, _, _, _ := buildDashboard(24, 80, gather(cfg, at, nil, owner, nil), 0, "")
 		rows := screenText(t, s, 24, 80)
 		got := strings.TrimSpace(rows[firstBodyRow])
 		if !strings.HasPrefix(got, "Timer:") {

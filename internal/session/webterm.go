@@ -30,7 +30,7 @@ const (
 // webTermText explains the screen.
 var webTermText = []string{
 	"web3270 is a TN3270 terminal in the browser. Enabled, while there is a TLS",
-	"domain (option 9), it runs locked to this server (kiosk mode), and browsers",
+	"domain (option 8), it runs locked to this server (kiosk mode), and browsers",
 	"reach it over HTTPS on its own port. It is restarted when the domain changes.",
 	"install-ubuntu.sh installs it.",
 }

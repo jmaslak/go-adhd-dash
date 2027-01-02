@@ -13,9 +13,8 @@ import (
 // goodbye and disconnect, and Wait returns once they all have.
 //
 // The only file the server writes, the checklists, is written by a session
-// between one key and the next screen, as are the changes it sends Trello,
-// so a session that has returned has finished writing; once Wait returns
-// nothing is left half done.
+// between one key and the next screen, so a session that has returned has
+// finished writing; once Wait returns nothing is left half done.
 type Shutdown struct {
 	mu        sync.Mutex
 	requested bool

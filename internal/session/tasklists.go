@@ -15,14 +15,18 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 )
 
-// The tasklists screen (option 7 of SETTINGS) is laid out as the list of
-// Trello lists is: a one-character field (X shows the list's tasks), its
-// tag, another (T makes it temporary), then its name, to type over, and blank rows to add lists on.
+// The tasklists screen (option 6 of SETTINGS) has a list on each row: a
+// one-character field (X shows the list's tasks), its tag, another (T makes
+// it temporary), then its name, to type over, and blank rows to add lists on.
 const (
 	tlNoteRow   = 1
 	tlHeaderRow = 2
 	tlColumnRow = 3
 	tlFirstRow  = 4
+	tlTagCol    = 2 // the tag's attribute byte, after the X field
+	tlTagWidth  = 10
+	tlTempCol   = tlTagCol + 1 + tlTagWidth // the T field's attribute byte
+	tlNameCol   = tlTempCol + 2             // the name's attribute byte
 	tlNameWidth = 30
 )
 
@@ -129,10 +133,10 @@ func (c *tasklistsState) build(rows, cols int, now time.Time) (go3270.Screen, in
 		}
 		screen = append(screen,
 			go3270.Field{Row: row, Write: true, Name: tasklistMarkField(i), Content: mark, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
-			go3270.Field{Row: row, Col: tTagCol, Write: true, Name: tasklistTagField(i), Content: item.Tag, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
-			go3270.Field{Row: row, Col: tTempCol, Write: true, Name: tasklistTempField(i), Content: temp, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
-			go3270.Field{Row: row, Col: tNameCol, Write: true, Name: tasklistNameField(i), Content: item.Name, Color: color, Intense: item.Shown, Highlighting: go3270.Underscore},
-			go3270.Field{Row: row, Col: tNameCol + 1 + tlNameWidth})
+			go3270.Field{Row: row, Col: tlTagCol, Write: true, Name: tasklistTagField(i), Content: item.Tag, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
+			go3270.Field{Row: row, Col: tlTempCol, Write: true, Name: tasklistTempField(i), Content: temp, Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore},
+			go3270.Field{Row: row, Col: tlNameCol, Write: true, Name: tasklistNameField(i), Content: item.Name, Color: color, Intense: item.Shown, Highlighting: go3270.Underscore},
+			go3270.Field{Row: row, Col: tlNameCol + 1 + tlNameWidth})
 	}
 	screen = appendMessageRows(screen, rows, cols, c.message, c.isError, "X shows a list on MY TASKS; T moves tasks moved to it back at midnight.", "PF3=Back PF7=Up PF8=Down Enter=Save")
 	return screen, tlFirstRow, 1

@@ -101,7 +101,6 @@ type session struct {
 	tasklists    tasklistsState
 	preferences  preferencesState
 	termTest     termTestState
-	taskDetails  taskDetailsState
 	entry        entryState
 	notes        notesState
 	recurring    recurringState
@@ -110,8 +109,6 @@ type session struct {
 	users        usersState
 	google       googleState
 	googleClient googleClientState
-	trello       trelloState
-	trelloKey    trelloKeyState
 	site         siteState
 	tls          tlsState
 	webTerm      webTermState
@@ -119,12 +116,8 @@ type session struct {
 	purpleAir    purpleAirState
 	apiKey       apiKeyState
 
-	// notesOf is the screen whose task the notes screen edits the notes of,
-	// and goes back to: modeTaskDetails or modeEntry.
-	notesOf screenMode
-
 	// ownTasks is the task screen of the user's tasks, kept while one of
-	// their Trello lists is shown in its place (PF9).
+	// their tasklists is shown in its place (PF9).
 	ownTasks taskPageState
 
 	shownTasks    []tasks.Task      // the task screen's tasks, as last shown

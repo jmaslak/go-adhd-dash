@@ -142,12 +142,12 @@ func TestSettingsPreferencesStatus(t *testing.T) {
 	if got := settingsStatus(store, 1)["preferences"]; got != "no flashing, Asia/Tokyo" {
 		t.Errorf("no flashing and a zone: %q", got)
 	}
-	command, _, _ := settingsChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{settingsOptionField: "4"}})
+	command, _, _ := settingsChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{settingsOptionField: "3"}})
 	if command != "preferences" {
-		t.Errorf("option 4 is %q", command)
+		t.Errorf("option 3 is %q", command)
 	}
 	s, _, _ := buildSettings(24, 80, now, "admin", map[string]string{"preferences": "no flashing"}, "", false)
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "4 Preferences: time zone, clocks, weather, flashing (no flashing)") {
+	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "3 Preferences: time zone, clocks, weather, flashing (no flashing)") {
 		t.Errorf("settings screen:\n%s", text)
 	}
 }

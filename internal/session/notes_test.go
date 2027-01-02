@@ -4,10 +4,11 @@
 package session
 
 import (
-	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/racingmars/go3270"
 
@@ -64,7 +65,7 @@ func (r *notesRig) press(aid go3270.AID, row int, typed map[int]string) (back bo
 	for i, v := range typed {
 		values[noteField(r.n.start+i)] = v
 	}
-	back, saved = r.n.handle(go3270.Response{AID: aid, Row: ntFirstRow + row, Values: values}, func(_ context.Context, was *string, notes string) error {
+	back, saved = r.n.handle(go3270.Response{AID: aid, Row: ntFirstRow + row, Values: values}, func(was *string, notes string) error {
 		r.was = was
 		if r.err == nil {
 			r.saved = notes
@@ -200,8 +201,8 @@ func TestNotesKeys(t *testing.T) {
 	}
 
 	r = newNotesRig("")
-	r.err = errors.New("Trello said no")
-	if back, _ := r.save(0, typed); back || r.n.ask != askNothing || !strings.Contains(r.n.message, "Trello said no") || r.n.rows[0].text != "two" {
+	r.err = errRefused
+	if back, _ := r.save(0, typed); back || r.n.ask != askNothing || !strings.Contains(r.n.message, errRefused.Error()) || r.n.rows[0].text != "two" {
 		t.Errorf("a failed save: %q, %+v", r.n.message, r.n.rows[0])
 	}
 	if got := text(r); !strings.Contains(got, "PF9=Insert") || !strings.Contains(got, "not saved") {
@@ -214,59 +215,38 @@ func TestNotesKeys(t *testing.T) {
 	}
 }
 
-// TestNotesStores changes notes on Trello and a tasklist, and checks that
-// they move across with their task.
+// TestNotesStores changes notes on a tasklist, and checks that they move
+// with their task.
 func TestNotesStores(t *testing.T) {
-	ctx := context.Background()
-	c := newCrossRig(t)
-	details := func(id string) tasks.Details {
-		d, err := c.u.Details(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return d
-	}
-	card := c.on(crossWeek)[0]
-	if err := c.u.SetNotes(ctx, card, nil, "first"); err != nil {
+	store := &tasklist.Store{Dir: t.TempDir()}
+	was, err := store.Lists(1)
+	if err != nil {
 		t.Fatal(err)
 	}
-	was := details(card.CardID).Notes
-	long := strings.Repeat("caf\u00e9 & tea=1; ", 900) + "end"
-	if err := c.u.SetNotes(ctx, card, &was, long); err != nil || details(card.CardID).Notes != long {
-		t.Fatalf("on Trello: %v", err)
-	}
-	if err := c.u.SetNotes(ctx, card, &was, "x"); !errors.Is(err, tasklist.ErrNotesChanged) {
-		t.Errorf("changed elsewhere, on Trello: %v", err)
-	}
-	c.move(card, crossInbox)
-	e := c.find(crossInbox, card.Title)
-	if e.Entry.Notes != long {
-		t.Errorf("moved to a tasklist with notes %.40q", e.Entry.Notes)
-	}
-	if err := c.u.SetNotes(ctx, e, &was, "x"); !errors.Is(err, tasklist.ErrNotesChanged) {
-		t.Errorf("changed elsewhere, on a tasklist: %v", err)
-	}
-	if err := c.u.SetNotes(ctx, e, nil, "short"); err != nil {
+	if err := store.SetLists(1, was, append(slices.Clone(was), tasklist.List{Name: "Later", Shown: true})); err != nil {
 		t.Fatal(err)
 	}
-	c.move(c.find(crossInbox, card.Title), crossErrands)
-	if got := details(card.CardID).Notes; got != "short" {
-		t.Errorf("back on Trello with notes %.40q", got)
+	if err := store.Save(1, tasklist.Entry{Title: "Call", Notes: "first"}); err != nil {
+		t.Fatal(err)
 	}
+	u := userTasks{owner: 1, tasklists: store, now: func() time.Time { return dueNow }}
+	task := func() tasks.Task { return u.Snapshot().Tasks[0] }
 
-	put := func(e tasklist.Entry) tasks.Task {
-		if _, err := c.u.tasklists.Put(c.u.owner, e); err != nil {
-			t.Fatal(err)
-		}
-		return c.find(crossInbox, e.Title)
+	first := "first"
+	long := strings.Repeat("caf\u00e9 & tea=1; ", 900) + "end"
+	if err := u.SetNotes(task(), &first, long); err != nil || task().Entry.Notes != long {
+		t.Fatalf("not changed: %v", err)
 	}
-	c.move(put(tasklist.Entry{Title: "New", Notes: "line\nline"}), crossWeek)
-	if got := details(c.find(crossWeek, "New").CardID).Notes; got != "line\nline" {
-		t.Errorf("a new card has notes %q", got)
+	if err := u.SetNotes(task(), &first, "x"); !errors.Is(err, tasklist.ErrNotesChanged) {
+		t.Errorf("changed elsewhere: %v", err)
 	}
-	// One moved before tasklists had notes left them on its card.
-	c.move(put(tasklist.Entry{Title: "Old", Card: card.CardID, Notes: "added"}), crossWeek)
-	if got := details(card.CardID).Notes; got != "short\n\nadded" {
-		t.Errorf("an old one has notes %q", got)
+	if err := u.Move(task(), later); err != nil {
+		t.Fatal(err)
+	}
+	if got := task(); got.Dest.List != "Later" || got.Entry.Notes != long {
+		t.Errorf("moved to %s with notes %.40q", got.Dest.List, got.Entry.Notes)
+	}
+	if err := u.SetNotes(task(), nil, "short"); err != nil || task().Entry.Notes != "short" {
+		t.Errorf("not replaced: %v", err)
 	}
 }

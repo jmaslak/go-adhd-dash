@@ -245,12 +245,6 @@ func TestStore(t *testing.T) {
 		t.Errorf("read after hiding: %+v, %v", read, err)
 	}
 
-	if err := s.Rename(1, bins.ID, "Put out the bins"); err != nil {
-		t.Error(err)
-	}
-	if err := s.Rename(1, bins.ID, " "); err == nil {
-		t.Error("renamed to nothing")
-	}
 	if err := s.Remove(1, bins.ID); err != nil {
 		t.Error(err)
 	}

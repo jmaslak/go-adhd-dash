@@ -4,7 +4,6 @@
 package session
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,12 +27,11 @@ const (
 var settingsOptions = []struct{ number, what, command string }{
 	{"1", "Password: change it", "password"},
 	{"2", "Google calendar: connect, choose calendars", "google"},
-	{"3", "Trello: link, choose your task lists", "trello"},
-	{"4", "Preferences: time zone, clocks, weather, flashing", "preferences"},
-	{"5", "Terminal test: colors, highlighting, characters, keys", "termtest"},
-	{"6", "PurpleAir: your own sensor, for the air quality now", "purpleair"},
-	{"7", "Tasklists: add, rename, tag, choose which to show", "tasklists"},
-	{"8", "API key: let another program read your tasks", "apikey"},
+	{"3", "Preferences: time zone, clocks, weather, flashing", "preferences"},
+	{"4", "Terminal test: colors, highlighting, characters, keys", "termtest"},
+	{"5", "PurpleAir: your own sensor, for the air quality now", "purpleair"},
+	{"6", "Tasklists: add, rename, tag, choose which to show", "tasklists"},
+	{"7", "API key: let another program read your tasks", "apikey"},
 }
 
 // settingsStatus is how each of the user with id's settings stands, by
@@ -43,9 +41,8 @@ func settingsStatus(store *users.Store, id int) map[string]string {
 	if store == nil {
 		return out
 	}
-	list, gclient, gerr := store.GoogleClient()
-	_, tclient, terr := store.TrelloClient()
-	if err := errors.Join(gerr, terr); err != nil {
+	list, gclient, err := store.GoogleClient()
+	if err != nil {
 		out["google"] = "unknown: " + err.Error()
 		return out
 	}
@@ -61,14 +58,6 @@ func settingsStatus(store *users.Store, id int) map[string]string {
 		out["google"] = "to connect again"
 	default:
 		out["google"] = "connected, " + countText(len(g.Calendars), "calendar", 0, 1) + " shown"
-	}
-	switch {
-	case u.Trello == nil || u.Trello.Token == "":
-		out["trello"] = "not linked"
-	case !u.TrelloLinked(tclient):
-		out["trello"] = "to link again"
-	default:
-		out["trello"] = "linked, " + countText(len(u.Trello.Lists), "list", 0, 1)
 	}
 	var prefs []string
 	if u.Preferences.NoFlash {
@@ -204,13 +193,6 @@ func (s *session) openSetting(command string, back screenMode) {
 			return
 		}
 		s.mode, s.apiKey = modeAPIKey, apiKeyState{}
-	case "trello":
-		t, why := startTrello(s.cfg.Users, ownerOf(s.user), s.cfg.webListen() != "", s.cfg.TrelloBaseURL)
-		if why != "" {
-			s.message = why
-			return
-		}
-		s.mode, s.trello = modeTrello, t
 	}
 }
 

@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,39 +27,39 @@ type fakeAdder struct {
 
 func (f *fakeAdder) Destinations() ([]tasks.Destination, error) { return f.dests, f.destErr }
 
-func (f *fakeAdder) Add(_ context.Context, title string, due time.Time, d tasks.Destination) (int, error) {
+func (f *fakeAdder) Add(title string, due time.Time, d tasks.Destination) error {
 	if f.err != nil {
-		return 0, f.err
+		return f.err
 	}
 	f.due = due
-	f.added = append(f.added, title+" -> "+d.String())
-	return 42, nil
+	f.added = append(f.added, title+" -> "+d.List)
+	return nil
 }
 
-var twoDests = []tasks.Destination{{Board: "Home", List: "Inbox", Tag: "home"}, {Board: "Work", List: "To Do", Tag: "work"}}
+var twoDests = []tasks.Destination{{List: "Inbox", Tag: "home"}, {List: "To Do", Tag: "work"}}
 
 func TestAddTaskScreen(t *testing.T) {
 	var a addTaskState
 	s, row, col := buildAddTask(24, 80, now, &fakeAdder{dests: twoDests}, &a)
 	rows := screenText(t, s, 24, 80)
 	text := strings.Join(rows, "\n")
-	for _, want := range []string{"Title ===>", "  1 Home / Inbox [home]", "  2 Work / To Do [work]", "Board ===>", "PF3=Cancel Enter=Add"} {
+	for _, want := range []string{"Title ===>", "  1 Inbox [home]", "  2 To Do [work]", "List  ===>", "PF3=Cancel Enter=Add"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen lacks %q:\n%s", want, text)
 		}
 	}
-	if !strings.HasPrefix(rows[atTitleRow], " Title ===>") || !strings.HasPrefix(rows[atBoardRow], " Board ===>") || !strings.HasPrefix(rows[atBoardsRow], " No.") {
-		t.Errorf("want the title, then the board, then the boards:\n%s", text)
+	if !strings.HasPrefix(rows[atTitleRow], " Title ===>") || !strings.HasPrefix(rows[atListRow], " List  ===>") || !strings.HasPrefix(rows[atListsRow], " No.") {
+		t.Errorf("want the title, then the list's number, then the lists:\n%s", text)
 	}
 	if row != atTitleRow || col != len(atTitleLabel)+2 {
 		t.Errorf("cursor at %d,%d, want the title", row, col)
 	}
 
-	// One board is picked already.
+	// One list is picked already.
 	s, _, _ = buildAddTask(24, 80, now, &fakeAdder{dests: twoDests[:1]}, &a)
 	for _, f := range s {
-		if f.Name == atBoardField && f.Content != "1" {
-			t.Errorf("sole board not picked: %+v", f)
+		if f.Name == atListField && f.Content != "1" {
+			t.Errorf("sole list not picked: %+v", f)
 		}
 	}
 
@@ -69,7 +68,7 @@ func TestAddTaskScreen(t *testing.T) {
 		want  string
 	}{
 		{&fakeAdder{}, "No lists are shown on MY TASKS"},
-		{&fakeAdder{destErr: errors.New("reading the task configuration: bad")}, "reading the task configuration: bad"},
+		{&fakeAdder{destErr: errors.New("could not read your tasklists: bad")}, "could not read your tasklists: bad"},
 		{nil, "not available"},
 	} {
 		s, _, _ = buildAddTask(24, 80, now, c.adder, &addTaskState{})
@@ -78,50 +77,50 @@ func TestAddTaskScreen(t *testing.T) {
 		}
 	}
 
-	// More boards than fit.
+	// More lists than fit.
 	var many []tasks.Destination
 	for i := range 30 {
-		many = append(many, tasks.Destination{Board: fmt.Sprint("b", i), List: "l", Tag: "t"})
+		many = append(many, tasks.Destination{List: fmt.Sprint("l", i), Tag: "t"})
 	}
 	s, _, _ = buildAddTask(24, 80, now, &fakeAdder{dests: many}, &addTaskState{})
 	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "... and 18 more, 13 to 30") {
-		t.Errorf("boards that do not fit not summarized:\n%s", text)
+		t.Errorf("lists that do not fit not summarized:\n%s", text)
 	}
 }
 
 func TestAddTaskHandle(t *testing.T) {
-	enter := func(title, board string) go3270.Response {
-		return go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{atTitleField: title, atBoardField: board}}
+	enter := func(title, list string) go3270.Response {
+		return go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{atTitleField: title, atListField: list}}
 	}
 	adder := &fakeAdder{dests: twoDests}
 	var a addTaskState
 	buildAddTask(24, 80, now, adder, &a)
 
 	for _, c := range []struct {
-		title, board, want string
-		onBoard            bool
+		title, list, want string
+		onList            bool
 	}{
 		{"  ", "1", "Type the task's title.", false},
-		{"x", "", "Type a board's number, 1 to 2.", true},
-		{"x", "3", "Type a board's number, 1 to 2.", true},
-		{"x", "z", "Type a board's number, 1 to 2.", true},
+		{"x", "", "Type a list's number, 1 to 2.", true},
+		{"x", "3", "Type a list's number, 1 to 2.", true},
+		{"x", "z", "Type a list's number, 1 to 2.", true},
 	} {
-		if leave, added := a.handle(enter(c.title, c.board), adder, time.UTC); leave || added != "" || a.message != c.want || a.cursorOnBoard != c.onBoard || !a.isError {
-			t.Errorf("%q %q: leave %v, added %q, message %q, on board %v", c.title, c.board, leave, added, a.message, a.cursorOnBoard)
+		if leave, added := a.handle(enter(c.title, c.list), adder, time.UTC); leave || added != "" || a.message != c.want || a.cursorOnList != c.onList || !a.isError {
+			t.Errorf("%q %q: leave %v, added %q, message %q, on list %v", c.title, c.list, leave, added, a.message, a.cursorOnList)
 		}
-		if a.title != c.title || a.board != c.board {
-			t.Errorf("%q %q: typed kept as %q %q", c.title, c.board, a.title, a.board)
+		if a.title != c.title || a.list != c.list {
+			t.Errorf("%q %q: typed kept as %q %q", c.title, c.list, a.title, a.list)
 		}
 	}
 
-	adder.err = errors.New("trello: 1/cards: 401 Unauthorized")
-	if leave, _ := a.handle(enter("x", "2"), adder, time.UTC); leave || !strings.Contains(a.message, "Could not add: trello") {
+	adder.err = errors.New("tasklist changed")
+	if leave, _ := a.handle(enter("x", "2"), adder, time.UTC); leave || !strings.Contains(a.message, "Could not add: tasklist changed") {
 		t.Errorf("failed add: leave %v, message %q", leave, a.message)
 	}
 
 	adder.err = nil
 	leave, added := a.handle(enter(" write report ", " 2"), adder, time.UTC)
-	if !leave || added != `Added "write report" to Work / To Do.` || fmt.Sprint(adder.added) != "[write report -> Work / To Do]" {
+	if !leave || added != `Added "write report" to To Do.` || fmt.Sprint(adder.added) != "[write report -> To Do]" {
 		t.Errorf("add: leave %v, added %q, adder got %v", leave, added, adder.added)
 	}
 

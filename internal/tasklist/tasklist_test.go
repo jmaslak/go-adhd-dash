@@ -230,3 +230,23 @@ func TestReturn(t *testing.T) {
 		t.Errorf("tasks on %v", on)
 	}
 }
+
+// TestOldTrelloFields checks that a task kept when tasks could be moved to
+// and from Trello is still read, and stays where it is.
+func TestOldTrelloFields(t *testing.T) {
+	s := &Store{Dir: t.TempDir()}
+	old := `{"categories":["Inbox","Today"],"temporary":["Today"],"last_id":1,"entries":[{"category":"Today","id":1,"title":"Shop",` +
+		`"return_on":"2026-12-30","return_trello":{"board_id":"b","board":"Home","list_id":"l","list":"Errands"},"card":"c1","card_notes":true}]}`
+	if err := os.WriteFile(filepath.Join(s.Dir, "1.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := s.ReturnDue(1, "2027-01-01"); len(moved) != 0 || err != nil {
+		t.Errorf("moved back %+v, %v", moved, err)
+	}
+	if err := s.Move(1, 1, "Inbox", 0, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, entries, err := s.Load(1); err != nil || len(entries) != 1 || entries[0] != (Entry{List: "Inbox", ID: 1, Title: "Shop"}) {
+		t.Errorf("read %+v, %v", entries, err)
+	}
+}

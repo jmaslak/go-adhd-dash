@@ -14,7 +14,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/web"
 )
 
-// The API key screen (option 8 of SETTINGS) makes, replaces and removes the
+// The API key screen (option 7 of SETTINGS) makes, replaces and removes the
 // key in the address another program reads the user's tasks at (see package
 // web). The address is shown once, when it is made: only the key's hash is
 // kept.
@@ -29,7 +29,7 @@ const (
 var akText = []string{
 	"An API key lets another program, such as ChatGPT, read your tasks: give it",
 	"the address made here, which has the key in it. It gets the tasks on the",
-	"dashboard (not checklists, calendar or a card's notes), and changes nothing.",
+	"dashboard (not checklists, calendar or a task's notes), and changes nothing.",
 	"",
 	"Anyone with the address can read them, with no password, until you replace or",
 	"remove the key. A program you give it to may keep it, and what it reads.",

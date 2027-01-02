@@ -22,10 +22,6 @@ Both `go vet` and `go test` must pass clean before a change is done.
 `-streamdeck` on: they drive the real Luxafor flag and Stream Deck on
 this machine.
 
-`./fake-trello.sh` does the same with `go run`, and also a fake Trello
-(`cmd/fake-trello`) for the task screens, with every data file in
-`fake-run/`. Log in as `demo`, password `dashdemo`.
-
 The data files default to the home directory (`~/adhd-dash.db`,
 `~/adhd-dash-users.json`, `~/adhd-dash-audit.log`, `~/adhd-dash-certs`,
 ...), and `fake.sh` does not override them. When running the server to
@@ -66,12 +62,12 @@ file and checklist JSON are also moved from their old dotted names
 - `internal/session/handle_test.go` drives whole sessions through a test
   terminal; add a new screen to its `walkScreens`.
 - The other `internal/` packages are the backends: `agenda` and `google`
-  (calendars), `tasks` (Trello), `faketrello` (a stand-in for Trello's
-  API, run by `cmd/fake-trello`), `busy`, `luxafor`, `streamdeck`, `db`
-  (SQLite), `checklist`, `recurring`, `tasklist`, `returns` (cards moved
-  back at midnight), `timers`, `users`, `certs` (TLS/ACME), `web`,
-  `web3270`, `backup`, `audit`, `bigtext`, `weather` (Open-Meteo
-  forecasts), `tcpconn` (dropping connections whose client vanished).
+  (calendars), `tasks` (a task as the screens show it), `tasklist` (the
+  user's lists of one-time tasks), `recurring`, `busy`, `luxafor`,
+  `streamdeck`, `db` (SQLite), `checklist`, `timers`, `users`, `certs`
+  (TLS/ACME), `web`, `web3270`, `backup`, `audit`, `bigtext`, `weather`
+  (Open-Meteo forecasts), `tcpconn` (dropping connections whose client
+  vanished).
 
 ## Style
 

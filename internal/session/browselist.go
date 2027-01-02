@@ -14,8 +14,8 @@ import (
 // browsePrompt says how to pick a list to show.
 const browsePrompt = "Type any character beside a list to show, then press Enter."
 
-// browseState is one session's Trello lists screen (PF9 on a task screen),
-// for picking a list whose cards to show as a task screen.
+// browseState is one session's lists screen (PF9 on a task screen),
+// for picking a tasklist to show as a task screen.
 type browseState struct {
 	listPicker
 
@@ -23,21 +23,14 @@ type browseState struct {
 	isError bool
 }
 
-// startBrowse begins the Trello lists screen, reading the lists from src.
+// startBrowse begins the lists screen, reading the lists from src.
 func startBrowse(src ListSource) browseState {
 	return browseState{listPicker: loadListPicker(src)}
 }
 
-// buildBrowse renders the Trello lists screen, and where the cursor goes.
+// buildBrowse renders the lists screen, and where the cursor goes.
 func buildBrowse(rows, cols int, now time.Time, b *browseState) (screen go3270.Screen, cursorRow, cursorCol int) {
-	title := "TRELLO LISTS"
-	for _, d := range b.dests {
-		if d.BoardID == tasklistBoard {
-			title = "LISTS"
-			break
-		}
-	}
-	screen = titleFields(cols, title, now)
+	screen = titleFields(cols, "LISTS", now)
 	lists, cursorRow, cursorCol := b.build(rows, cols, "Show which list?")
 	screen = append(screen, lists...)
 
@@ -50,7 +43,7 @@ func buildBrowse(rows, cols int, now time.Time, b *browseState) (screen go3270.S
 	return screen, cursorRow, cursorCol
 }
 
-// handle acts on a key on the Trello lists screen, returning whether to go
+// handle acts on a key on the lists screen, returning whether to go
 // back (PF3), or the list to show (Enter, with one selected).
 func (b *browseState) handle(resp go3270.Response) (back bool, show tasks.Destination, ok bool) {
 	b.message, b.isError = "", false
@@ -71,17 +64,17 @@ func (b *browseState) handle(resp go3270.Response) (back bool, show tasks.Destin
 	return false, d, ok
 }
 
-// drawBrowse draws the Trello lists screen.
+// drawBrowse draws the lists screen.
 func (s *session) drawBrowse(now time.Time) frame {
 	return newFrame(buildBrowse(s.rows, s.cols, now, &s.browse))
 }
 
-// keyBrowse acts on a key on the Trello lists screen.
+// keyBrowse acts on a key on the lists screen.
 func (s *session) keyBrowse(resp go3270.Response) {
 	switch back, d, ok := s.browse.handle(resp); {
 	case back:
 		s.mode, s.tasks = modeTasks, s.ownTasks
 	case ok:
-		s.mode, s.tasks = modeTasks, taskPageState{view: newListView(s.cfg.screenBackend(s.user), d)}
+		s.mode, s.tasks = modeTasks, taskPageState{view: &listView{s.cfg.ownTasks(s.user), d}}
 	}
 }

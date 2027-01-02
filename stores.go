@@ -10,7 +10,6 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
-	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
@@ -22,7 +21,6 @@ type stores struct {
 	checklists *checklist.Store
 	timers     *timers.Store
 	recurring  *recurring.Store
-	returns    *returns.Store
 	tasklists  *tasklist.Store
 }
 
@@ -75,13 +73,6 @@ func openStores(database *sql.DB, o options, list []users.User) (stores, error) 
 		return s, fmt.Errorf("recurring tasks: %w", err)
 	} else if n > 0 {
 		log.Printf("removed %d recurring tasks of users no longer there", n)
-	}
-
-	if s.returns, err = returns.New(database); err != nil {
-		return s, err
-	}
-	if _, err := s.returns.RemoveOwned(gone); err != nil {
-		return s, fmt.Errorf("returns: %w", err)
 	}
 
 	s.tasklists = &tasklist.Store{Dir: o.files().Tasklists}

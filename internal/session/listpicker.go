@@ -5,82 +5,42 @@ package session
 
 import (
 	"cmp"
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/racingmars/go3270"
 
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// ListSource gives the Trello lists a list picker offers. *tasks.Cache is
-// the real one.
+// ListSource gives the tasklists a list picker offers.
 type ListSource interface {
-	// Boards are every open board the user's token can see, with their
-	// open lists.
-	Boards(ctx context.Context) ([]tasks.Board, error)
-
-	// Destinations are the lists tasks are read from, with their tags.
-	Destinations() ([]tasks.Destination, error)
+	// Lists are all the user's tasklists, shown or not.
+	Lists() ([]tasks.Destination, error)
 }
-
-// listPickTimeout bounds reading the boards.
-const listPickTimeout = time.Minute
-
-// listErrorRow is where the picker says why some lists are missing, above
-// its heading.
-const listErrorRow = 1
 
 // listSelField starts the name of a list's selection field.
 const listSelField = "dest:"
 
-// listPicker is a page of every open list on every board, laid out as the
-// task list is, each with a selection field, for picking one: where to move
-// tasks to, or which list to view.
+// listPicker is a page of the user's tasklists, laid out as the task list is,
+// each with a selection field, for picking one: where to move tasks to, or
+// which to view.
 type listPicker struct {
-	// dests are every open list on every board, sorted (see compareDests),
-	// each with its tag if its tasks are read; loadErr is why there are none, or
-	// why some are missing.
+	// dests are the tasklists, sorted (see compareDests); loadErr is why
+	// there are none.
 	dests   []tasks.Destination
 	loadErr error
 
-	// shown are the IDs of those whose tasks are on the task screen.
-	shown map[string]bool
-
 	page   int
-	picked string // the list ID selected; "" for none
+	picked string // the name of the list selected; "" for none
 }
 
 // loadListPicker reads the lists to pick from src.
 func loadListPicker(src ListSource) listPicker {
-	var p listPicker
-	ctx, cancel := context.WithTimeout(context.Background(), listPickTimeout)
-	defer cancel()
-	boards, err := src.Boards(ctx)
-	p.loadErr = err
-	shown, _ := src.Destinations() // only for their tags, and which are temporary
-	p.shown = map[string]bool{}
-	for _, d := range shown {
-		p.shown[d.ListID] = true
-	}
-	for _, b := range boards {
-		for _, l := range b.Lists {
-			d := tasks.Destination{BoardID: b.ID, Board: b.Name, ListID: l.ID, List: l.Name, Temporary: l.Temporary}
-			if i := slices.IndexFunc(shown, func(s tasks.Destination) bool { return s.ListID == l.ID }); i >= 0 {
-				d.Tag, d.Temporary = shown[i].Tag, d.Temporary || shown[i].Temporary
-			}
-			p.dests = append(p.dests, d)
-		}
-	}
-	slices.SortStableFunc(p.dests, compareDests)
-	if len(p.dests) == 0 && p.loadErr == nil {
-		p.loadErr = errors.New("there are no open Trello lists")
-	}
-	return p
+	lists, err := src.Lists()
+	slices.SortStableFunc(lists, compareDests)
+	return listPicker{dests: lists, loadErr: err}
 }
 
 // compareDests orders the lists to pick from: those with a tag, which are
@@ -92,15 +52,15 @@ func compareDests(a, b tasks.Destination) int {
 		}
 		return 1
 	}
-	return cmp.Compare(strings.ToLower(a.String()), strings.ToLower(b.String()))
+	return cmp.Compare(strings.ToLower(a.List), strings.ToLower(b.List))
 }
 
 // listSelName is the name of d's selection field.
-func listSelName(d tasks.Destination) string { return listSelField + d.ListID }
+func listSelName(d tasks.Destination) string { return listSelField + d.List }
 
 // pickedDest is the list picked, and whether there is one.
 func (p *listPicker) pickedDest() (tasks.Destination, bool) {
-	i := slices.IndexFunc(p.dests, func(d tasks.Destination) bool { return d.ListID == p.picked })
+	i := slices.IndexFunc(p.dests, func(d tasks.Destination) bool { return d.List == p.picked })
 	if i < 0 {
 		return tasks.Destination{}, false
 	}
@@ -124,19 +84,11 @@ func (p *listPicker) build(rows, cols int, heading string) (screen go3270.Screen
 	}
 	screen = append(screen, placeLine(taskHeaderRow, cols, header)...)
 	if p.loadErr != nil {
-		// In place of the lists, or above those there are.
-		row, text := taskFirstRow, "Could not read your Trello boards: "+p.loadErr.Error()
-		if len(p.dests) > 0 {
-			row = listErrorRow
-		}
-		if errors.Is(p.loadErr, errTasklists) {
-			text = upperFirst(p.loadErr.Error())
-		}
-		screen = append(screen, placeLine(row, cols, line{{Content: text, Color: go3270.Red, Intense: true}})...)
+		screen = append(screen, placeLine(taskFirstRow, cols, line{{Content: upperFirst(p.loadErr.Error()), Color: go3270.Red, Intense: true}})...)
 	}
 	if len(pageDests) > 0 {
 		// As on the task list, underlined to the first row's attribute byte.
-		const headings = "S Tasklist, or Board / List [tag, if its tasks are shown]"
+		const headings = "S Tasklist [tag, if its tasks are shown]"
 		screen = append(screen, go3270.Field{
 			Row: taskColumnRow, Col: 0, Color: go3270.Turquoise, Highlighting: go3270.Underscore,
 			Content: headings + strings.Repeat(" ", max(cols-1-len(headings), 0)),
@@ -147,7 +99,7 @@ func (p *listPicker) build(rows, cols int, heading string) (screen go3270.Screen
 	for i, d := range pageDests {
 		row := taskFirstRow + i
 		sel := ""
-		if d.ListID == p.picked {
+		if d.List == p.picked {
 			sel = "S"
 		}
 		screen = append(screen, go3270.Field{
@@ -157,7 +109,7 @@ func (p *listPicker) build(rows, cols int, heading string) (screen go3270.Screen
 		if i == 0 {
 			cursorRow, cursorCol = row, 1
 		}
-		l := line{{Content: d.String(), Color: go3270.Green, Autoskip: true}}
+		l := line{{Content: d.List, Color: go3270.Green, Autoskip: true}}
 		if d.Tag != "" {
 			l = append(l, go3270.Field{Content: "[" + d.Tag + "]", Color: go3270.Turquoise})
 		}
@@ -176,8 +128,8 @@ func (p *listPicker) handle(resp go3270.Response) (bad string) {
 		switch {
 		case !ok:
 		case strings.TrimSpace(v) != "":
-			typed = append(typed, d.ListID)
-		case d.ListID == p.picked:
+			typed = append(typed, d.List)
+		case d.List == p.picked:
 			p.picked = "" // blanked
 		}
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/racingmars/go3270"
 )
 
-// The terminal test (option 5 on the settings screen): what the terminal
+// The terminal test (option 4 on the settings screen): what the terminal
 // reported of itself; every color in each kind of highlighting; every
 // EBCDIC character, as its code page has it; and a field to type in, and
 // the last key pressed, as the server received them.

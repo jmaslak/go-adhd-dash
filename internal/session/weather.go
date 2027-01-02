@@ -91,13 +91,13 @@ func buildWeather(rows, cols int, now time.Time, place weather.Place, imperial b
 	switch {
 	case problem != "":
 	case pa != nil && errors.Is(pa.Err, weather.ErrBadKey):
-		problem = "PurpleAir refused your API key; change it in SETTINGS, option 6."
+		problem = "PurpleAir refused your API key; change it in SETTINGS, option 5."
 	case pa != nil && pa.Err != nil:
 		problem = "Could not read your PurpleAir sensor: " + pa.Err.Error()
 	case paStale:
 		problem = "Your PurpleAir sensor has not reported since " + pa.Reading.Time.In(now.Location()).Format("Mon 15:04") + "."
 	case errors.Is(snap.ObservedErr, weather.ErrBadKey):
-		problem = "AirNow refused its API key; an admin can change it (ADMIN, option 11)."
+		problem = "AirNow refused its API key; an admin can change it (ADMIN, option 10)."
 	case snap.ObservedErr != nil:
 		problem = "Could not read AirNow: " + snap.ObservedErr.Error()
 	case snap.AQIErr != nil:

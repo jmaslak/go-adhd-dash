@@ -4,8 +4,8 @@
 package session
 
 import (
-	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,18 +16,17 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
-// TestAPITasks checks that the API gives the dashboard's tasks, waiting for
-// Trello's when none have been read, and says when some are missing.
+// TestAPITasks checks that the API gives the dashboard's tasks, and says when
+// some are missing.
 func TestAPITasks(t *testing.T) {
-	ctx := context.Background()
-	rig := newReturnsRig(t)
-	rig.cfg.Recurring = openRecurring(t)
-	id := rig.user.ID
-	if err := rig.cfg.Tasklists.Save(id, tasklist.Entry{Title: "Call", Due: "2026-12-28"}); err != nil {
+	dir := t.TempDir()
+	cfg := Config{Tasklists: &tasklist.Store{Dir: dir}, Recurring: openRecurring(t)}
+	user := users.User{ID: 7, Name: "demo"}
+	id := user.ID
+	if err := cfg.Tasklists.Save(id, tasklist.Entry{Title: "Call", Due: "2026-12-28"}); err != nil {
 		t.Fatal(err)
 	}
 	day := recurring.NewDate(2026, 12, 29)
@@ -38,21 +37,18 @@ func TestAPITasks(t *testing.T) {
 		"future": {At: 9 * 60, Start: day.AddDays(3)},
 	} {
 		r.Owner, r.Title, r.Schedule, r.Interval = id, title, recurring.Every, 7
-		if _, err := rig.cfg.Recurring.Add(r, day); err != nil {
+		if _, err := cfg.Recurring.Add(r, day); err != nil {
 			t.Fatal(err)
 		}
 	}
 	now := time.Date(2026, 12, 29, 15, 0, 0, 0, dueZone)
-	got := rig.cfg.apiTasksAt(ctx, rig.user, false, now)
+	got := cfg.apiTasksAt(user, false, now)
 	by := map[string]APITask{}
 	for _, a := range got.Tasks {
 		by[a.Title] = a
 	}
 	if got.Warning != "" || got.User != "demo" || got.Now != "2026-12-29T15:00:00-07:00" {
 		t.Errorf("got %+v", got)
-	}
-	if a := by["Fix the flaky backup test"]; a.Source != "trello" || a.List != "Work / Today" || a.Tag != "today" {
-		t.Errorf("a card: %+v", a)
 	}
 	if a := by["Call"]; a != (APITask{Title: "Call", Source: "tasklist", List: "Inbox", Due: "2026-12-28", Overdue: true}) {
 		t.Errorf("a tasklist's: %+v", a)
@@ -69,18 +65,18 @@ func TestAPITasks(t *testing.T) {
 
 	// All of them: those on a tasklist not shown, and every recurring one,
 	// due when it next is.
-	was, err := rig.cfg.Tasklists.Lists(id)
+	was, err := cfg.Tasklists.Lists(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := rig.cfg.Tasklists.SetLists(id, was, append(was, tasklist.List{Name: "Someday", Tag: "some"})); err != nil {
+	if err := cfg.Tasklists.SetLists(id, was, append(was, tasklist.List{Name: "Someday", Tag: "some"})); err != nil {
 		t.Fatal(err)
 	}
-	if err := rig.cfg.Tasklists.Save(id, tasklist.Entry{Title: "Paint", List: "Someday"}); err != nil {
+	if err := cfg.Tasklists.Save(id, tasklist.Entry{Title: "Paint", List: "Someday"}); err != nil {
 		t.Fatal(err)
 	}
-	current := rig.cfg.apiTasksAt(ctx, rig.user, false, now)
-	every := rig.cfg.apiTasksAt(ctx, rig.user, true, now)
+	current := cfg.apiTasksAt(user, false, now)
+	every := cfg.apiTasksAt(user, true, now)
 	if len(current.Tasks) != len(got.Tasks) || len(every.Tasks) != len(got.Tasks)+3 || every.Warning != "" {
 		t.Errorf("%d current, %d in all, %q; were %d", len(current.Tasks), len(every.Tasks), every.Warning, len(got.Tasks))
 	}
@@ -94,16 +90,17 @@ func TestAPITasks(t *testing.T) {
 		}
 	}
 
-	// Trello out of reach, with nothing read before.
-	rig.cfg.TaskPool = tasks.NewPool()
-	rig.down.Store(true)
-	got = rig.cfg.apiTasksAt(ctx, rig.user, false, now)
-	if got.Warning == "" || strings.Contains(got.Warning, "503") || len(got.Tasks) != 3 {
-		t.Errorf("with Trello down: %+v", got)
+	// A file that cannot be read: the rest, without the server's reasons.
+	if err := os.WriteFile(filepath.Join(dir, "7.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = cfg.apiTasksAt(user, false, now)
+	if got.Warning == "" || strings.Contains(got.Warning, dir) || len(got.Tasks) != 2 {
+		t.Errorf("with the tasklists unreadable: %+v", got)
 	}
 
 	// None is an empty list, not null.
-	data, err := json.Marshal(Config{}.apiTasksAt(ctx, users.User{ID: 9, Name: "amy"}, false, now))
+	data, err := json.Marshal(Config{}.apiTasksAt(users.User{ID: 9, Name: "amy"}, false, now))
 	if err != nil || !strings.Contains(string(data), `"tasks":[]`) {
 		t.Errorf("no tasks: %s, %v", data, err)
 	}

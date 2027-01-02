@@ -4,7 +4,6 @@
 package web
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +22,7 @@ func TestLogRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	var lines []string
-	h := LogRequests(&Server{Users: store, Tasks: func(context.Context, users.User, bool) any { return "tasks" }},
+	h := LogRequests(&Server{Users: store, Tasks: func(users.User, bool) any { return "tasks" }},
 		func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) })
 	for _, c := range []struct{ method, path, query, want string }{
 		{"GET", "/", "", `GET "/" 200 [1-9]\d*B \S+$`},

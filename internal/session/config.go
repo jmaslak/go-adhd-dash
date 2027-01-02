@@ -12,9 +12,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/busy"
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
-	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 	"github.com/jmaslak/go-adhd-dash/internal/weather"
@@ -22,14 +20,6 @@ import (
 
 // Config holds what every session shares.
 type Config struct {
-	// TaskPool keeps each user's tasks, from their Trello lists, while in
-	// use; nil for no tasks.
-	TaskPool *tasks.Pool
-
-	// TrelloBaseURL is the Trello API's address; "" for Trello's own.
-	// Tests replace it.
-	TrelloBaseURL string
-
 	// Busy supplies the busy light's status; nil for none.
 	Busy busy.Source
 
@@ -62,11 +52,8 @@ type Config struct {
 	Recurring *recurring.Store
 
 	// Tasklists keeps each user's own lists of one-time tasks; nil for none.
+	// RunReturns moves back those moved to a temporary list.
 	Tasklists *tasklist.Store
-
-	// Returns keeps which Trello cards go back to another list at midnight;
-	// nil for none. RunReturns moves them.
-	Returns *returns.Store
 
 	// Shutdown stops the server from the admin menu; nil when it cannot be
 	// stopped from there.

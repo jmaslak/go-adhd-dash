@@ -395,24 +395,6 @@ func (s *Store) Update(t Task, today Date) (Task, error) {
 	return t, nil
 }
 
-// Rename gives owner's task id the title.
-func (s *Store) Rename(owner, id int, title string) error {
-	if err := (Task{Title: title}).checkTitle(); err != nil {
-		return err
-	}
-	res, err := s.db.Exec(`UPDATE recurring SET title = ? WHERE owner = ? AND id = ?`, title, owner, id)
-	if err != nil {
-		return fmt.Errorf("renaming the recurring task: %w", err)
-	}
-	return changedOne(res)
-}
-
-// checkTitle is Check, for the title alone.
-func (t Task) checkTitle() error {
-	t.Schedule, t.Interval, t.Start = After, 1, NewDate(2000, 1, 1)
-	return t.Check()
-}
-
 // Done marks owner's task id done at at, giving it when it next comes due
 // (see Task.DoneAt), and returns it so. due is the day it was due when
 // read: if it has been done or rescheduled since, nothing is changed, and

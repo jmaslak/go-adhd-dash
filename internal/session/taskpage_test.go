@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,105 +12,67 @@ import (
 
 	"github.com/racingmars/go3270"
 
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// someTasks are n open tasks on cards 101 up.
+// someTasks are n open tasks, entries 101 up.
 func someTasks(n int) []tasks.Task {
 	var out []tasks.Task
 	for i := range n {
-		out = append(out, tasks.Task{Number: i + 1, Title: fmt.Sprint("task ", i+1), CardID: fmt.Sprint(101 + i)})
+		out = append(out, tasks.Task{Number: i + 1, Title: fmt.Sprint("task ", i+1), ID: fmt.Sprint(101 + i), Entry: &tasklist.Entry{ID: 101 + i}})
 	}
 	return out
 }
 
-// fakeTasks is a task backend: fakeMover's boards and moves, tasks to
-// show, and any list's cards. It records what it archives, renames,
-// repositions and adds, failing to archive or rename the task numbered
-// failOn.
+// fakeTasks is a task backend: fakeMover's lists and moves, tasks to show,
+// and any list's tasks. It records what it archives, repositions and adds,
+// failing to archive or reposition the task numbered failOn.
 type fakeTasks struct {
 	fakeMover
-	snap  tasks.Snapshot
-	cards map[string][]tasks.Task // by list ID
-	reads int                     // of a list's cards
+	snap   tasks.Snapshot
+	onList map[string][]tasks.Task // by list
 
 	failOn   int
 	archived []int
-	renamed  []string // number>title
-	repos    []string // number:pos
-	dues     []string // number>date and time, UTC
-	added    []string // list ID:title
-
-	details   tasks.Details // every card's
-	detailsOf []string      // the cards whose details were read
+	repos    []string // number:entry ID to go before
+	added    []string // list:title
 }
 
 func (f *fakeTasks) Snapshot() tasks.Snapshot { return f.snap }
 
-func (f *fakeTasks) Details(_ context.Context, cardID string) (tasks.Details, error) {
-	if f.boardsErr != nil {
-		return tasks.Details{}, f.boardsErr
-	}
-	f.detailsOf = append(f.detailsOf, cardID)
-	return f.details, nil
-}
+func (f *fakeTasks) SetNotes(tasks.Task, *string, string) error { return nil }
 
-// Find finds every card where it is said to be.
-func (f *fakeTasks) Find(_ context.Context, cardID, _ string) (tasks.Task, string, error) {
-	return tasks.Task{CardID: cardID}, "", nil
-}
-
-func (f *fakeTasks) SetNotes(context.Context, tasks.Task, *string, string) error { return nil }
-
-func (f *fakeTasks) Shelve(context.Context, tasks.Task) error { return nil }
-
-func (f *fakeTasks) Place(_ context.Context, cardID, _ string, _ *string, _ time.Time, _ tasks.Destination) (string, error) {
-	return cardID, nil
-}
-
-func (f *fakeTasks) Archive(_ context.Context, t tasks.Task) error {
+func (f *fakeTasks) Archive(t tasks.Task) error {
 	if t.Number == f.failOn {
-		return errors.New("Trello said no")
+		return errRefused
 	}
 	f.archived = append(f.archived, t.Number)
 	return nil
 }
 
-func (f *fakeTasks) Rename(_ context.Context, t tasks.Task, title string) error {
+func (f *fakeTasks) Reposition(t tasks.Task, before int) error {
 	if t.Number == f.failOn {
-		return errors.New("Trello said no")
+		return errRefused
 	}
-	f.renamed = append(f.renamed, fmt.Sprintf("%d>%s", t.Number, title))
+	f.repos = append(f.repos, fmt.Sprintf("%d:%d", t.Number, before))
 	return nil
 }
 
-func (f *fakeTasks) SetDue(_ context.Context, t tasks.Task, due time.Time) error {
-	if t.Number == f.failOn {
-		return errors.New("Trello said no")
-	}
-	f.dues = append(f.dues, fmt.Sprintf("%d>%s", t.Number, due.UTC().Format("2006-01-02 15:04")))
+func (f *fakeTasks) Destinations() ([]tasks.Destination, error) {
+	return []tasks.Destination{today}, f.listsErr
+}
+
+func (f *fakeTasks) Add(title string, _ time.Time, d tasks.Destination) error {
+	f.added = append(f.added, d.List+":"+title)
 	return nil
 }
 
-func (f *fakeTasks) Reposition(_ context.Context, t tasks.Task, pos string) error {
-	if t.Number == f.failOn {
-		return errors.New("Trello said no")
+func (f *fakeTasks) ListTasks(d tasks.Destination) ([]tasks.Task, error) {
+	if f.listsErr != nil {
+		return nil, f.listsErr
 	}
-	f.repos = append(f.repos, fmt.Sprintf("%d:%s", t.Number, pos))
-	return nil
-}
-
-func (f *fakeTasks) Add(_ context.Context, title string, _ time.Time, d tasks.Destination) (int, error) {
-	f.added = append(f.added, d.ListID+":"+title)
-	return 99, nil
-}
-
-func (f *fakeTasks) Cards(_ context.Context, d tasks.Destination) ([]tasks.Task, error) {
-	f.reads++
-	if f.boardsErr != nil {
-		return nil, f.boardsErr
-	}
-	return f.cards[d.ListID], nil
+	return f.onList[d.List], nil
 }
 
 func noLog(string, ...any) {}
@@ -120,7 +81,7 @@ func TestTaskListScreen(t *testing.T) {
 	all := someTasks(25)
 	tp := &taskPageState{marked: map[string]bool{"101": true}}
 
-	s, shown, total, crow, ccol := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	s, shown, total, crow, ccol := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	if shown != 0 || total != 2 {
 		t.Errorf("page %d of %d, want 0 of 2 (18 tasks a page)", shown, total)
 	}
@@ -184,12 +145,12 @@ func TestTaskListScreen(t *testing.T) {
 	}
 
 	tp.page = 1
-	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	if rows := screenText(t, s, 24, 80); !strings.HasPrefix(rows[taskFirstRow], "   task 19") {
 		t.Errorf("second page starts %q", rows[taskFirstRow])
 	}
 
-	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Fetched: now}, &taskPageState{})
+	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{}, &taskPageState{})
 	if rows := screenText(t, s, 24, 80); rows[taskColumnRow] != "" || !strings.HasPrefix(rows[taskHeaderRow], " TASKS 0 open") {
 		t.Errorf("with no tasks, header row %q and column headings row %q; want no column headings", rows[taskHeaderRow], rows[taskColumnRow])
 	}
@@ -200,9 +161,8 @@ func TestTaskListStatus(t *testing.T) {
 		snap tasks.Snapshot
 		want string
 	}{
-		{tasks.Snapshot{Loading: true}, " TASKS fetching from Trello"},
-		{tasks.Snapshot{Err: errors.New("trello: 401 Unauthorized")}, " TASKS trello: 401 Unauthorized"},
-		{tasks.Snapshot{Tasks: someTasks(2), Fetched: now.Add(-20 * time.Minute), Err: errors.New("timeout")}, " TASKS 2 open stale, from 09:40: timeout"},
+		{tasks.Snapshot{Tasks: someTasks(2)}, " TASKS 2 open"},
+		{tasks.Snapshot{Tasks: someTasks(2), Err: errors.New("reading tasklists: bad")}, " TASKS 2 open reading tasklists: bad"},
 	} {
 		s, _, _, _, _ := buildTaskList(24, 80, now, c.snap, &taskPageState{})
 		if row := screenText(t, s, 24, 80)[taskHeaderRow]; row != c.want {
@@ -262,7 +222,7 @@ func TestArchiveConfirm(t *testing.T) {
 	all := someTasks(3)
 	s := buildTaskConfirm(24, 80, now, &taskPageState{confirming: all})
 	text := strings.Join(screenText(t, s, 24, 80), "\n")
-	for _, want := range []string{"COMPLETE TASKS", "Complete these 3 tasks?", "   task 2", "Their Trello cards will be marked complete and taken off their lists.", "Press PF4 to complete", "PF4=Complete"} {
+	for _, want := range []string{"COMPLETE TASKS", "Complete these 3 tasks?", "   task 2", "They will be deleted from their tasklists.", "Press PF4 to complete", "PF4=Complete"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("confirmation lacks %q:\n%s", want, text)
 		}
@@ -300,7 +260,7 @@ func TestArchiveConfirm(t *testing.T) {
 
 func TestTaskTitlesNotEditable(t *testing.T) {
 	all := someTasks(3)
-	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, &taskPageState{})
+	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, &taskPageState{})
 	for _, f := range s {
 		if f.Write && !strings.HasPrefix(f.Name, taskMarkField) && f.Name != taskFilterField {
 			t.Errorf("an input field not a mark: %+v", f)
@@ -309,21 +269,19 @@ func TestTaskTitlesNotEditable(t *testing.T) {
 }
 
 func TestTaskReorder(t *testing.T) {
-	today := tasks.Destination{ListID: "l1"}
-	later := tasks.Destination{ListID: "l2"}
 	// Two lists, mixed, as the user's tasks are not: the order within each
 	// is what matters.
 	all := []tasks.Task{
-		{Number: 1, Title: "a", CardID: "a", Dest: today, Pos: 100},
-		{Number: 2, Title: "b", CardID: "b", Dest: today, Pos: 200},
-		{Number: 3, Title: "x", CardID: "x", Dest: later, Pos: 50},
-		{Number: 4, Title: "c", CardID: "c", Dest: today, Pos: 300},
-		{Number: 5, Title: "d", CardID: "d", Dest: today, Pos: 400},
+		{Number: 1, Title: "a", ID: "a", Dest: today, Entry: &tasklist.Entry{ID: 11}},
+		{Number: 2, Title: "b", ID: "b", Dest: today, Entry: &tasklist.Entry{ID: 12}},
+		{Number: 3, Title: "x", ID: "x", Dest: later, Entry: &tasklist.Entry{ID: 13}},
+		{Number: 4, Title: "c", ID: "c", Dest: today, Entry: &tasklist.Entry{ID: 14}},
+		{Number: 5, Title: "d", ID: "d", Dest: today, Entry: &tasklist.Entry{ID: 15}},
 	}
 	src := &fakeTasks{}
 	tp := &taskPageState{}
 	key := func(aid go3270.AID, row int, values map[string]string) {
-		buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+		buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 		tp.handleList(go3270.Response{AID: aid, Row: row, Values: values}, all, 1, src, noLog)
 	}
 	rowOf := func(n int) int { return taskFirstRow + n - 1 }
@@ -333,10 +291,10 @@ func TestTaskReorder(t *testing.T) {
 		task int
 		want string
 	}{
-		{go3270.AIDPF10, 4, "4:150"},    // c up: between a and b
-		{go3270.AIDPF10, 2, "2:top"},    // b up: above a
-		{go3270.AIDPF11, 2, "2:350"},    // b down: between c and d, past x on another list
-		{go3270.AIDPF11, 4, "4:bottom"}, // c down: below d
+		{go3270.AIDPF10, 4, "4:12"}, // c up: before b
+		{go3270.AIDPF10, 2, "2:11"}, // b up: before a
+		{go3270.AIDPF11, 2, "2:15"}, // b down: before d, past x on another list
+		{go3270.AIDPF11, 4, "4:0"},  // c down: to the end
 	} {
 		src.repos = nil
 		key(c.aid, rowOf(c.task), nil)
@@ -347,7 +305,7 @@ func TestTaskReorder(t *testing.T) {
 	if tp.follow != "c" {
 		t.Errorf("the cursor does not follow the task moved: %q", tp.follow)
 	}
-	_, _, _, crow, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	_, _, _, crow, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	if crow != rowOf(4) {
 		t.Errorf("cursor on row %d, want task 4's", crow)
 	}
@@ -378,7 +336,7 @@ func TestTaskReorder(t *testing.T) {
 
 	// The one marked, wherever the cursor.
 	key(go3270.AIDPF11, rowOf(5), map[string]string{"mark:a": "X"})
-	if fmt.Sprint(src.repos) != "[1:250]" {
+	if fmt.Sprint(src.repos) != "[1:14]" {
 		t.Errorf("marked a down: %v", src.repos)
 	}
 	// A failure says so.
@@ -405,7 +363,7 @@ func TestTaskMessagesFit(t *testing.T) {
 		{go3270.AIDPF11, map[string]string{"mark:101": "X", "mark:102": "X"}},
 	} {
 		tp := &taskPageState{}
-		buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+		buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 		tp.handleList(go3270.Response{AID: c.aid, Row: 22, Values: c.values}, all, 1, src, noLog)
 		if tp.message == "" || len([]rune(tp.message)) > 79 {
 			t.Errorf("PF%x %v: message of %d characters: %q", c.aid, c.values, len([]rune(tp.message)), tp.message)
@@ -421,8 +379,8 @@ func TestTaskMessagesFit(t *testing.T) {
 // TestTaskListTags checks a tagged task's row: its tags before its title,
 // both skipped over from the mark, and no number.
 func TestTaskListTags(t *testing.T) {
-	all := []tasks.Task{{Number: 1, Title: "write report", Tags: []string{"work"}, CardID: "101"}}
-	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, &taskPageState{})
+	all := []tasks.Task{{Number: 1, Title: "write report", Tags: []string{"work"}, ID: "101"}}
+	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, &taskPageState{})
 	if rows := screenText(t, s, 24, 80); rows[taskFirstRow] != "   [work] write report" {
 		t.Errorf("row is %q", rows[taskFirstRow])
 	}
@@ -443,7 +401,7 @@ func TestTaskListFilter(t *testing.T) {
 	all := someTasks(25)
 	all[3].Tags = []string{"Work"}
 	tp := &taskPageState{filter: "work"}
-	s, _, total, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	s, _, total, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	rows := screenText(t, s, 24, 80)
 	if total != 1 || rows[taskFirstRow] != "   [Work] task 4" || rows[taskFirstRow+1] != "" {
 		t.Errorf("%d pages, rows %q, %q; want task 4 alone", total, rows[taskFirstRow], rows[taskFirstRow+1])
@@ -457,7 +415,7 @@ func TestTaskListFilter(t *testing.T) {
 
 	// "TASK 2" is in tasks 2 and 20 to 25.
 	tp = &taskPageState{filter: "TASK 2"}
-	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	s, _, _, _, _ = buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	rows = screenText(t, s, 24, 80)
 	if rows[taskFirstRow] != "   task 2" || rows[taskFirstRow+1] != "   task 20" || rows[taskFirstRow+7] != "" {
 		t.Errorf("rows are %q, %q, %q", rows[taskFirstRow], rows[taskFirstRow+1], rows[taskFirstRow+7])
@@ -465,7 +423,7 @@ func TestTaskListFilter(t *testing.T) {
 
 	// Nothing matching says so, and the cursor goes to the filter.
 	tp = &taskPageState{filter: "nothing"}
-	s, _, _, crow, ccol := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, tp)
+	s, _, _, crow, ccol := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, tp)
 	rows = screenText(t, s, 24, 80)
 	if !strings.Contains(rows[taskFirstRow], "No tasks match the filter.") {
 		t.Errorf("with no match, first row is %q", rows[taskFirstRow])
@@ -500,7 +458,7 @@ func TestTaskListFilterKeys(t *testing.T) {
 	if tp.filter != "" {
 		t.Errorf("filter %q after clearing", tp.filter)
 	}
-	if got := tp.markedTasks(all); len(got) != 1 || got[0].CardID != "101" {
+	if got := tp.markedTasks(all); len(got) != 1 || got[0].ID != "101" {
 		t.Errorf("marked tasks are %v; want task 1 kept", got)
 	}
 }

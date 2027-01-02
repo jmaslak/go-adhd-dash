@@ -28,11 +28,10 @@ var adminOptions = []struct{ number, what string }{
 	{"4", "Users: add, remove, change passwords and admins"},
 	{"5", "Google client: what users connect their calendars through"},
 	{"6", "Web site: its public address, and who its privacy policy names"},
-	{"7", "Trello API key: what users link their Trello accounts through"},
-	{"8", "Back up the users and checklists"},
-	{"9", "TLS: the domain name, turning on TLS for terminals and HTTPS"},
-	{"10", "Web terminal: web3270, a TN3270 terminal in the browser"},
-	{"11", "AirNow API key: the air quality measured, for the weather"},
+	{"7", "Back up the users and checklists"},
+	{"8", "TLS: the domain name, turning on TLS for terminals and HTTPS"},
+	{"9", "Web terminal: web3270, a TN3270 terminal in the browser"},
+	{"10", "AirNow API key: the air quality measured, for the weather"},
 }
 
 // buildAdmin renders the admin menu, with message below the option field,
@@ -85,7 +84,6 @@ const (
 	adminUsers                           // the user editor
 	adminGoogleClient                    // the Google client
 	adminSite                            // the web site
-	adminTrelloKey                       // the Trello API key
 	adminBackup                          // a backup, made at once
 	adminTLS                             // the TLS domain
 	adminWebTerm                         // the web terminal
@@ -117,14 +115,12 @@ func adminChoice(resp go3270.Response) (action adminAction, message string) {
 	case "6":
 		return adminSite, ""
 	case "7":
-		return adminTrelloKey, ""
-	case "8":
 		return adminBackup, ""
-	case "9":
+	case "8":
 		return adminTLS, ""
-	case "10":
+	case "9":
 		return adminWebTerm, ""
-	case "11":
+	case "10":
 		return adminAirNowKey, ""
 	default:
 		return adminStay, fmt.Sprintf("There is no option %q.", typed)
@@ -194,8 +190,6 @@ func (s *session) adminMissing(action adminAction) string {
 		return "There is no user database."
 	case adminGoogleClient:
 		return "There is no user database to keep a Google client in."
-	case adminTrelloKey:
-		return "There is no user database to keep a Trello API key in."
 	case adminSite:
 		return "There is no user database to keep the web site's settings in."
 	case adminAirNowKey:
@@ -224,12 +218,10 @@ func (s *session) keyAdmin(resp go3270.Response) {
 	case adminUsers:
 		s.mode, s.users = modeUsers, usersState{
 			checklists: s.cfg.Checklists, timers: s.cfg.Timers, recurring: s.cfg.Recurring,
-			tasklists: s.cfg.Tasklists, returns: s.cfg.Returns, trelloBaseURL: s.cfg.TrelloBaseURL,
+			tasklists: s.cfg.Tasklists,
 		}
 	case adminGoogleClient:
 		s.mode, s.googleClient = modeGoogleClient, googleClientState{}
-	case adminTrelloKey:
-		s.mode, s.trelloKey = modeTrelloKey, trelloKeyState{}
 	case adminSite:
 		s.mode, s.site = modeSite, siteState{}
 	case adminTLS:

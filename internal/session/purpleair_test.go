@@ -178,12 +178,12 @@ func TestPurpleAirScreen(t *testing.T) {
 }
 
 func TestSettingsPurpleAirOption(t *testing.T) {
-	if cmd, _, _ := settingsChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{settingsOptionField: "6"}}); cmd != "purpleair" {
-		t.Errorf("6: %q", cmd)
+	if cmd, _, _ := settingsChoice(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{settingsOptionField: "5"}}); cmd != "purpleair" {
+		t.Errorf("5: %q", cmd)
 	}
 	s, _, _ := buildSettings(24, 80, now, "admin", map[string]string{"purpleair": "sensor 123"}, "", false)
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "  6 PurpleAir: your own sensor, for the air quality now (sensor 123)") {
-		t.Errorf("settings lacks option 6:\n%s", text)
+	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "  5 PurpleAir: your own sensor, for the air quality now (sensor 123)") {
+		t.Errorf("settings lacks option 5:\n%s", text)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestAQINowPurpleAir(t *testing.T) {
 	hours := []weather.Hour{{Time: now, AQI: 39, HasAQI: true}}
 	airNow := weather.Snapshot{Hours: hours, Observed: &weather.Observation{AQI: 61, Area: "Denver", Time: now}}
 	reading := &weather.PurpleAirReading{Name: "Back yard", AQI: 72, Time: now.Add(-5 * time.Minute)}
-	pa := &weather.PurpleAirSnapshot{Reading: reading, Fetched: now}
+	pa := &weather.PurpleAirSnapshot{Reading: reading}
 
 	for _, c := range []struct {
 		name   string
@@ -224,7 +224,7 @@ func TestWeatherScreenPurpleAir(t *testing.T) {
 	for i := range snap.Hours {
 		snap.Hours[i].AQI, snap.Hours[i].HasAQI = 40, true
 	}
-	pa := &weather.PurpleAirSnapshot{Reading: &weather.PurpleAirReading{Name: "Back yard", AQI: 72, Time: now.Add(-5 * time.Minute)}, Fetched: now}
+	pa := &weather.PurpleAirSnapshot{Reading: &weather.PurpleAirReading{Name: "Back yard", AQI: 72, Time: now.Add(-5 * time.Minute)}}
 	build := func() []string {
 		s, _, _ := buildWeather(24, 80, now, weather.Denver, true, snap, pa)
 		return screenText(t, s, 24, 80)
@@ -238,7 +238,7 @@ func TestWeatherScreenPurpleAir(t *testing.T) {
 		t.Errorf("stale: %q, %q", rows[weatherAQIRow], rows[22])
 	}
 	pa.Err = fmt.Errorf("purpleair: %w: The provided api_key was not valid.", weather.ErrBadKey)
-	if rows := build(); rows[22] != " PurpleAir refused your API key; change it in SETTINGS, option 6." {
+	if rows := build(); rows[22] != " PurpleAir refused your API key; change it in SETTINGS, option 5." {
 		t.Errorf("refused: %q", rows[22])
 	}
 	pa.Err = errors.New("purpleair: 500 Internal Server Error")
@@ -278,7 +278,7 @@ func TestGatherPurpleAir(t *testing.T) {
 	// forecast's 20.
 	var v view
 	for deadline := time.Now().Add(5 * time.Second); (v.Weather == nil || v.Weather.AQI != 68) && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		v = gather(cfg, start.Add(10*time.Minute), nil, nil, list[0].ID, nil)
+		v = gather(cfg, start.Add(10*time.Minute), nil, list[0].ID, nil)
 	}
 	if v.Weather == nil || v.Weather.AQI != 68 || !v.Weather.HasAQI {
 		t.Errorf("weather %+v", v.Weather)

@@ -21,7 +21,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/weather"
 )
 
-// The PurpleAir screen (option 6 on the settings screen): a user's own
+// The PurpleAir screen (option 5 on the settings screen): a user's own
 // PurpleAir sensor, whose air quality is shown as now's, by its API key,
 // index and, for a private one, read key.
 const (

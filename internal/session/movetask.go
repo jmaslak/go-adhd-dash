@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"fmt"
 	"time"
 
@@ -13,17 +12,13 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// TaskMover moves tasks for the move-task screen. *tasks.Cache is the real
-// one.
+// TaskMover moves tasks for the move-task screen.
 type TaskMover interface {
 	ListSource
 
-	// Move moves one task's card to the bottom of a list.
-	Move(ctx context.Context, t tasks.Task, d tasks.Destination) error
+	// Move moves one task to the bottom of a list.
+	Move(t tasks.Task, d tasks.Destination) error
 }
-
-// moveTaskTimeout bounds moving one task.
-const moveTaskTimeout = time.Minute
 
 // movePrompt says how to pick where to move tasks.
 const movePrompt = "Type any character beside the list to move them to, then press Enter."
@@ -75,28 +70,23 @@ func buildMoveConfirm(rows, cols int, now time.Time, m *moveTaskState) go3270.Sc
 	screen := titleFields(cols, "MOVE TASKS", now)
 	screen = append(screen, placeLine(taskHeaderRow, cols, line{
 		{Content: "Move " + countText(len(m.moving), "task", 0, 1) + " to", Color: go3270.Yellow, Intense: true},
-		{Content: d.String() + "?", Color: go3270.White, Intense: true},
+		{Content: d.List + "?", Color: go3270.White, Intense: true},
 	})...)
 
 	if d.Temporary {
 		screen = append(screen, placeLine(taskHeaderRow+1, cols, line{{Content: "That list is temporary: at midnight, they go back to where they were.", Color: go3270.Yellow}})...)
 	}
 
-	// The notes are above the message row: where they go, and above that,
-	// for cards going to a tasklist, what becomes of them.
-	notes := []string{"They go to the bottom of that list."}
+	note := "They go to the bottom of that list."
 	switch {
 	case d.Tag != "":
-		notes[0] = "They go to the bottom of that list, tagged [" + d.Tag + "]."
-	case !m.shown[d.ListID]:
-		notes[0] = "They go to the bottom of that list, whose tasks are not shown here."
-	}
-	if d.BoardID == tasklistBoard && countFunc(m.moving, inTasklist) < len(m.moving) {
-		notes = []string{"Trello cards are archived; moved back, they have their checklists again.", notes[0]}
+		note = "They go to the bottom of that list, tagged [" + d.Tag + "]."
+	case !d.Shown:
+		note = "They go to the bottom of that list, whose tasks are not shown here."
 	}
 
 	// The tasks run from below the heading to above the note.
-	limit := max(rows-2-len(notes)-(taskHeaderRow+2), 1)
+	limit := max(rows-3-(taskHeaderRow+2), 1)
 	shown := m.moving
 	if len(shown) > limit {
 		shown = shown[:limit-1]
@@ -110,9 +100,7 @@ func buildMoveConfirm(rows, cols int, now time.Time, m *moveTaskState) go3270.Sc
 		screen = append(screen, placeLineAt(row, taskTitleCol, cols, line{{Content: fmt.Sprintf("... and %d more", len(m.moving)-len(shown)), Color: go3270.Blue}})...)
 	}
 
-	for i, note := range notes {
-		screen = append(screen, placeLine(rows-2-len(notes)+i, cols, line{{Content: note, Color: go3270.Turquoise}})...)
-	}
+	screen = append(screen, placeLine(rows-3, cols, line{{Content: note, Color: go3270.Turquoise}})...)
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: "Press PF4 to move them, or PF3 to pick another list.", Color: go3270.White, Intense: true}})...)
 	return append(screen, go3270.Field{Row: rows - 1, Col: 0, Color: go3270.Blue, Content: truncate("PF3=Back PF4=Move", cols-1)})
 }
@@ -160,18 +148,15 @@ func (m *moveTaskState) move(mover TaskMover, tp *taskPageState, logf func(strin
 	d, _ := m.pickedDest()
 	done := 0
 	for _, t := range m.moving {
-		ctx, cancel := context.WithTimeout(context.Background(), moveTaskTimeout)
-		err := mover.Move(ctx, t, d)
-		cancel()
-		if err != nil {
-			logf("moving task %q to %s: %v", t.Title, d, err)
+		if err := mover.Move(t, d); err != nil {
+			logf("moving task %q to %s: %v", t.Title, d.List, err)
 			return fmt.Sprintf("Moved %d of %d. %s was not moved: %v", done, len(m.moving), taskName(t), err), true
 		}
-		logf("moved task %q to %s", t.Title, d)
-		delete(tp.marked, t.CardID)
+		logf("moved task %q to %s", t.Title, d.List)
+		delete(tp.marked, t.ID)
 		done++
 	}
-	return fmt.Sprintf("Moved %s to %s.", countText(done, "task", 0, 1), d), false
+	return fmt.Sprintf("Moved %s to %s.", countText(done, "task", 0, 1), d.List), false
 }
 
 // drawMoveTask draws the move-task screen.

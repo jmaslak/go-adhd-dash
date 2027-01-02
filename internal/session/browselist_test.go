@@ -4,26 +4,21 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/racingmars/go3270"
 
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// someday is fakeMover's list not on the task list.
-var someday = tasks.Destination{BoardID: "b3", Board: "Projects", ListID: "l4", List: "Someday"}
-
-// ideas are n cards on Someday.
+// ideas are n tasks on Someday.
 func ideas(n int) []tasks.Task {
 	var out []tasks.Task
 	for i := range n {
-		out = append(out, tasks.Task{Number: i + 1, Title: fmt.Sprint("idea ", i+1), CardID: fmt.Sprint("c", i), Dest: someday, Pos: float64(100 * (i + 1))})
+		out = append(out, tasks.Task{Number: i + 1, Title: fmt.Sprint("idea ", i+1), ID: fmt.Sprint("c", i), Dest: someday})
 	}
 	return out
 }
@@ -37,7 +32,7 @@ func TestTaskListBrowse(t *testing.T) {
 	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF9}, all, 1, nil, noLog); a != taskListStay || !strings.Contains(tp.message, "not available") {
 		t.Errorf("PF9 with no tasks: %v, %q", a, tp.message)
 	}
-	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all, Fetched: now}, &taskPageState{})
+	s, _, _, _, _ := buildTaskList(24, 80, now, tasks.Snapshot{Tasks: all}, &taskPageState{})
 	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "PF9=Lists") || !strings.Contains(text, "PF10/11=Reorder") || !strings.Contains(text, "PF2=Recur") {
 		t.Errorf("task list does not offer other lists, reordering and recurring tasks:\n%s", text)
 	}
@@ -47,7 +42,7 @@ func TestBrowsePicker(t *testing.T) {
 	b := startBrowse(&fakeTasks{})
 	s, crow, _ := buildBrowse(24, 80, now, &b)
 	text := strings.Join(screenText(t, s, 24, 80), "\n")
-	for _, want := range []string{"TRELLO LISTS", "Show which list?", "Work / Today [work]", "Projects / Someday", "Enter=Show the list selected"} {
+	for _, want := range []string{"LISTS", "Show which list?", "Today [work]", "Someday", "Enter=Show the list selected"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("lists lack %q:\n%s", want, text)
 		}
@@ -58,7 +53,7 @@ func TestBrowsePicker(t *testing.T) {
 	if back, _, ok := b.handle(go3270.Response{AID: go3270.AIDEnter}); back || ok || !b.isError {
 		t.Errorf("Enter with nothing selected: back %v, ok %v, %q", back, ok, b.message)
 	}
-	if back, d, ok := b.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{"dest:l4": "S"}}); back || !ok || d != someday {
+	if back, d, ok := b.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{"dest:Someday": "S"}}); back || !ok || d != someday {
 		t.Errorf("Enter with Someday selected: back %v, %v, %+v", back, ok, d)
 	}
 	if back, _, _ := b.handle(go3270.Response{AID: go3270.AIDPF3}); !back {
@@ -67,72 +62,34 @@ func TestBrowsePicker(t *testing.T) {
 }
 
 func TestListView(t *testing.T) {
-	backend := &fakeTasks{cards: map[string][]tasks.Task{"l4": ideas(25)}}
-	v := newListView(backend, someday)
-	clock := now
-	v.now = func() time.Time { return clock }
+	backend := &fakeTasks{onList: map[string][]tasks.Task{"Someday": ideas(25)}}
+	v := &listView{backend, someday}
+	if s := v.Snapshot(); len(s.Tasks) != 25 || s.Err != nil {
+		t.Errorf("snapshot: %d tasks, %v", len(s.Tasks), s.Err)
+	}
+	backend.listsErr = errors.New("bad")
+	if s := v.Snapshot(); s.Err == nil {
+		t.Error("a failed read does not say so")
+	}
+	backend.listsErr = nil
 
-	// Read once, and again only once changed, or old.
-	if s := v.Snapshot(); len(s.Tasks) != 25 || backend.reads != 1 || !s.Fetched.Equal(now) {
-		t.Fatalf("first snapshot: %d tasks, %d reads", len(s.Tasks), backend.reads)
-	}
-	v.Snapshot()
-	if backend.reads != 1 {
-		t.Errorf("read again unchanged: %d reads", backend.reads)
-	}
-	ctx := context.Background()
-	for _, change := range []func() error{
-		func() error { return v.Archive(ctx, ideas(1)[0]) },
-		func() error { return v.Rename(ctx, ideas(1)[0], "x") },
-		func() error { return v.Reposition(ctx, ideas(1)[0], "top") },
-		func() error { return v.Move(ctx, ideas(1)[0], someday) },
-	} {
-		reads := backend.reads
-		if err := change(); err != nil {
-			t.Fatal(err)
-		}
-		if v.Snapshot(); backend.reads != reads+1 {
-			t.Errorf("not read again after a change")
-		}
-	}
-	if fmt.Sprint(backend.archived, backend.renamed, backend.repos, backend.moved) != "[1] [1>x] [1:top] [1>b3/l4]" {
-		t.Errorf("changes went through as %v %v %v %v", backend.archived, backend.renamed, backend.repos, backend.moved)
-	}
-	clock = clock.Add(2 * listViewTTL)
-	reads := backend.reads
-	if v.Snapshot(); backend.reads != reads+1 {
-		t.Errorf("not read again once old")
-	}
-	// A failed read keeps the cards, saying why.
-	backend.boardsErr = errors.New("401 Unauthorized")
-	v.stale = true
-	if s := v.Snapshot(); len(s.Tasks) != 25 || s.Err == nil {
-		t.Errorf("failed read: %d tasks, err %v", len(s.Tasks), s.Err)
-	}
-	backend.boardsErr = nil
-
-	// Adding goes to this list only, numbered at its bottom.
-	a := listAdder{v}
-	if ds, _ := a.Destinations(); len(ds) != 1 || ds[0] != someday {
+	// Adding offers this list only.
+	if ds, _ := v.Destinations(); len(ds) != 1 || ds[0] != someday {
 		t.Errorf("add destinations %+v", ds)
 	}
-	if n, err := a.Add(ctx, "new idea", time.Time{}, someday); err != nil || n != 26 || fmt.Sprint(backend.added) != "[l4:new idea]" {
-		t.Errorf("added as %d, %v, %v", n, err, backend.added)
-	}
-
-	// Its tags in the move picker are the user's lists', not this one's.
-	if ds, _ := v.Destinations(); len(ds) != 1 || ds[0].Tag != "work" {
-		t.Errorf("destinations for tags %+v", ds)
+	// Moving offers them all.
+	if ds, _ := v.Lists(); len(ds) != 3 {
+		t.Errorf("lists %+v", ds)
 	}
 }
 
 func TestTaskScreenOfAList(t *testing.T) {
-	backend := &fakeTasks{cards: map[string][]tasks.Task{"l4": ideas(25)}}
-	tp := &taskPageState{view: newListView(backend, someday)}
+	backend := &fakeTasks{onList: map[string][]tasks.Task{"Someday": ideas(25)}}
+	tp := &taskPageState{view: &listView{backend, someday}}
 	if tp.source(backend) != TaskSource(tp.view) {
 		t.Errorf("a list's screen does not change the list")
 	}
-	if _, ok := tp.adder(backend).(listAdder); !ok {
+	if tp.adder(backend) != TaskAdder(tp.view) {
 		t.Errorf("a list's screen does not add to the list")
 	}
 	if main := (&taskPageState{}); main.source(backend) != TaskSource(backend) || main.source(nil) != nil || main.adder(nil) != nil {
@@ -142,7 +99,7 @@ func TestTaskScreenOfAList(t *testing.T) {
 	s, _, total, _, _ := buildTaskList(24, 80, now, tp.view.Snapshot(), tp)
 	rows := screenText(t, s, 24, 80)
 	text := strings.Join(rows, "\n")
-	for _, want := range []string{"TRELLO LIST", "Projects / Someday 25 open, page 1/2 (not on your task list)", "   idea 1", "PF5 moves them, PF6 completes", "PF7=Up PF8=Dn"} {
+	for _, want := range []string{"TASKLIST", "Someday 25 open, page 1/2 (not on your task list)", "   idea 1", "PF5 moves them, PF6 completes", "PF7=Up PF8=Dn"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("list's task screen lacks %q:\n%s", want, text)
 		}
@@ -152,7 +109,7 @@ func TestTaskScreenOfAList(t *testing.T) {
 	}
 
 	// The same keys as the user's tasks: here, marking two and archiving
-	// them, then renaming one from its details.
+	// them.
 	all := tp.view.Snapshot().Tasks
 	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF6, Values: map[string]string{"mark:c0": "X", "mark:c2": "X"}}, all, total, tp.source(backend), noLog); a != taskListConfirm {
 		t.Fatalf("PF6: %v, %q", a, tp.message)
@@ -161,18 +118,11 @@ func TestTaskScreenOfAList(t *testing.T) {
 	if fmt.Sprint(backend.archived) != "[1 3]" || tp.message != "Completed 2 tasks." {
 		t.Errorf("archived %v: %q", backend.archived, tp.message)
 	}
-	d := startDetails(backend, all[1])
-	buildTaskDetails(24, 80, now, &d)
-	d.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{detailsTitleField: "idea two"}}, tp.source(backend), time.UTC, noLog)
-	if fmt.Sprint(backend.renamed) != "[2>idea two]" {
-		t.Errorf("renamed %v", backend.renamed)
-	}
 
 	// A list on the task list says so.
-	work := tasks.Destination{BoardID: "b1", Board: "Work", ListID: "l1", List: "Today", Tag: "work"}
-	tp = &taskPageState{view: newListView(backend, work)}
+	tp = &taskPageState{view: &listView{backend, today}}
 	s, _, _, _, _ = buildTaskList(24, 80, now, tp.view.Snapshot(), tp)
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "Work / Today 0 open (your tasks tagged [work])") {
+	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "Today 0 open (your tasks tagged [work])") {
 		t.Errorf("Today:\n%s", text)
 	}
 }

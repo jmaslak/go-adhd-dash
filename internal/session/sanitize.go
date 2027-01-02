@@ -10,7 +10,7 @@ import (
 )
 
 // A screen's text comes from people other than the one looking at it:
-// calendar invitations, Trello cards, chat, checklists, user names. go3270
+// calendar invitations, tasks, chat, checklists, user names. go3270
 // passes each character to the terminal as its code page encodes it, and
 // many encode to control bytes: 3270 orders (1D starts a field, 11 moves
 // the buffer address, 13 places the cursor), other terminal controls, and

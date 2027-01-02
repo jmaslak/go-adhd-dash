@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,46 +16,31 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// TaskArchiver archives tasks for the task screen. *tasks.Cache is the real
-// one.
-type TaskArchiver interface {
-	// Archive closes one task's Trello card.
-	Archive(ctx context.Context, t tasks.Task) error
-}
-
 // TaskSource is what the task screen shows and changes: the user's tasks,
-// a *tasks.Cache, or the cards on one Trello list, a *listView.
+// or those on one tasklist, a *listView.
 type TaskSource interface {
 	// Snapshot is the tasks to show.
 	Snapshot() tasks.Snapshot
 
-	TaskArchiver
+	// Archive completes one task.
+	Archive(t tasks.Task) error
+
 	TaskMover
-
-	// Rename changes one task's title.
-	Rename(ctx context.Context, t tasks.Task, title string) error
-
-	// SetDue makes one task due at due, or with due zero, takes its due
-	// date off.
-	SetDue(ctx context.Context, t tasks.Task, due time.Time) error
 
 	// SetNotes changes one task's notes, if they are still was, or with
 	// was nil, whatever they are, else failing with
 	// tasklist.ErrNotesChanged.
-	SetNotes(ctx context.Context, t tasks.Task, was *string, notes string) error
+	SetNotes(t tasks.Task, was *string, notes string) error
 
-	// Reposition moves one task within its list: to "top", "bottom", or a
-	// position as Trello numbers them.
-	Reposition(ctx context.Context, t tasks.Task, pos string) error
+	// Reposition moves one task within its list: before the one whose
+	// entry's ID is before, or to the end for zero.
+	Reposition(t tasks.Task, before int) error
 }
-
-// taskChangeTimeout bounds one change to a task, most of which is Trello.
-const taskChangeTimeout = time.Minute
 
 // Task screen layout: the filter, the heading, the column headings, then
 // one task per row down to the row above the message row. Each task has a
 // one-character input field before it for its mark, then its tags and
-// title, only to look at (PF1's details screen renames it).
+// title, only to look at (PF1 shows its own screen, which renames it).
 const (
 	taskFilterRow   = 1
 	taskFilterField = "filter"
@@ -73,7 +57,7 @@ const (
 // shows (view), the page shown, the tasks marked, and those awaiting
 // confirmation.
 type taskPageState struct {
-	// view is the Trello list shown, picked with PF9; nil for the user's
+	// view is the tasklist shown, picked with PF9; nil for the user's
 	// tasks.
 	view *listView
 
@@ -83,12 +67,11 @@ type taskPageState struct {
 	// the tasks with it in their tags or title are shown.
 	filter string
 
-	// marked holds the card IDs of the tasks marked, to move or archive.
-	// They are kept by card because numbers shift when tasks are archived.
+	// marked holds the IDs of the tasks marked, to move or archive.
 	marked map[string]bool
 
-	// rowCards is the card on each row, from the last screen drawn.
-	rowCards map[int]string
+	// rowTasks is the ID of the task on each row, from the last screen drawn.
+	rowTasks map[int]string
 
 	// confirming are the tasks shown on the confirmation for archiving,
 	// awaiting PF4.
@@ -98,10 +81,10 @@ type taskPageState struct {
 	// screen.
 	moving []tasks.Task
 
-	// detailsOf is the task whose details PF1 asked for.
+	// detailsOf is the task whose own screen PF1 asked for.
 	detailsOf tasks.Task
 
-	// follow is the card the cursor goes to, once moved up or down.
+	// follow is the ID of the task the cursor goes to, once moved up or down.
 	follow string
 
 	// message reports the last key's outcome; isError colors it.
@@ -109,7 +92,7 @@ type taskPageState struct {
 	isError bool
 }
 
-// source is what tp shows and changes: the Trello list it shows, or own,
+// source is what tp shows and changes: the tasklist it shows, or own,
 // the user's tasks (see Config.ownTasks); nil when own is.
 func (tp *taskPageState) source(own TaskSource) TaskSource {
 	if tp.view != nil {
@@ -118,21 +101,18 @@ func (tp *taskPageState) source(own TaskSource) TaskSource {
 	return own
 }
 
-// adder adds tasks for tp's add-task screen: to the Trello list it shows,
-// or to the lists of the user's tasks, through backend.
+// adder adds tasks for tp's add-task screen: to the tasklist it shows, or
+// to the lists of the user's tasks, through backend.
 func (tp *taskPageState) adder(backend TaskBackend) TaskAdder {
-	switch {
-	case tp.view != nil:
-		return listAdder{tp.view}
-	case backend == nil:
-		return nil
+	if tp.view != nil {
+		return tp.view
 	}
 	return backend
 }
 
 // taskMarkName is the name of the input field marking t.
 func taskMarkName(t tasks.Task) string {
-	return taskMarkField + t.CardID
+	return taskMarkField + t.ID
 }
 
 // taskRows is how many tasks fit on one page of the task screen.
@@ -186,7 +166,7 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 	shown := filterTasks(all, tp.filter)
 	perPage := taskRows(rows)
 	totalPages = max((len(shown)+perPage-1)/perPage, 1)
-	if i := slices.IndexFunc(shown, func(t tasks.Task) bool { return t.CardID == tp.follow }); i >= 0 {
+	if i := slices.IndexFunc(shown, func(t tasks.Task) bool { return t.ID == tp.follow }); i >= 0 {
 		tp.page = i / perPage
 	}
 	shownPage = min(max(tp.page, 0), totalPages-1)
@@ -198,12 +178,8 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 		screen = titleFields(cols, "MY TASKS", now)
 		header = line{{Content: "TASKS", Color: go3270.Turquoise, Intense: true}}
 	} else {
-		heading := "TRELLO LIST"
-		if tp.view.dest.BoardID == tasklistBoard {
-			heading = "TASKLIST"
-		}
-		screen = titleFields(cols, heading, now)
-		header = line{{Content: tp.view.dest.String(), Color: go3270.Turquoise, Intense: true}}
+		screen = titleFields(cols, "TASKLIST", now)
+		header = line{{Content: tp.view.dest.List, Color: go3270.Turquoise, Intense: true}}
 	}
 	filterCol := len(taskFilterLabel) + 1
 	screen = append(screen,
@@ -215,21 +191,18 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 		// Ends the filter field at the edge of the screen.
 		go3270.Field{Row: taskFilterRow, Col: cols - 1},
 	)
-	status, ok := tasksStatus(snap.Err, snap.Fetched.In(now.Location()), snap.Loading)
-	if ok {
-		// Recurring tasks not yet due are listed, to edit, but not open.
-		info := fmt.Sprintf("%d open", len(all)-countFunc(all, func(t tasks.Task) bool { return notYetDue(t, now) }))
-		if tp.filter != "" {
-			info += fmt.Sprintf(", %d match", len(shown))
-		}
-		if totalPages > 1 {
-			info += fmt.Sprintf(", page %d/%d", shownPage+1, totalPages)
-		}
-		if n := len(tp.marked); n > 0 {
-			info += fmt.Sprintf(", %d marked", n)
-		}
-		header = append(header, go3270.Field{Content: info, Color: go3270.Blue})
+	// Recurring tasks not yet due are listed, to edit, but not open.
+	info := fmt.Sprintf("%d open", len(all)-countFunc(all, func(t tasks.Task) bool { return notYetDue(t, now) }))
+	if tp.filter != "" {
+		info += fmt.Sprintf(", %d match", len(shown))
 	}
+	if totalPages > 1 {
+		info += fmt.Sprintf(", page %d/%d", shownPage+1, totalPages)
+	}
+	if n := len(tp.marked); n > 0 {
+		info += fmt.Sprintf(", %d marked", n)
+	}
+	header = append(header, go3270.Field{Content: info, Color: go3270.Blue})
 	if tp.view != nil {
 		if tag := tp.view.dest.Tag; tag == "" {
 			header = append(header, go3270.Field{Content: "(not on your task list)", Color: go3270.Blue})
@@ -237,8 +210,9 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 			header = append(header, go3270.Field{Content: "(your tasks tagged [" + tag + "])", Color: go3270.Blue})
 		}
 	}
-	if status.Content != "" {
-		header = append(header, status)
+	if snap.Err != nil {
+		// Some tasks are missing, and this is why.
+		header = append(header, go3270.Field{Content: snap.Err.Error(), Color: go3270.Red})
 	}
 	screen = append(screen, placeLine(taskHeaderRow, cols, header)...)
 	// Aligned with a task row: the mark in column 1, and the tags and
@@ -253,23 +227,23 @@ func buildTaskList(rows, cols int, now time.Time, snap tasks.Snapshot, tp *taskP
 		})
 	}
 
-	tp.rowCards = map[int]string{}
+	tp.rowTasks = map[int]string{}
 	cursorRow, cursorCol = taskFilterRow, filterCol+1
-	if ok && len(pageTasks) == 0 && tp.filter != "" && len(all) > 0 {
+	if len(pageTasks) == 0 && tp.filter != "" && len(all) > 0 {
 		screen = append(screen, placeLineAt(taskFirstRow, taskTitleCol, cols, line{{Content: "No tasks match the filter.", Color: go3270.Blue}})...)
 	}
 	for i, t := range pageTasks {
 		row := taskFirstRow + i
-		tp.rowCards[row] = t.CardID
+		tp.rowTasks[row] = t.ID
 		mark := ""
-		if tp.marked[t.CardID] {
+		if tp.marked[t.ID] {
 			mark = "X"
 		}
 		screen = append(screen, go3270.Field{
 			Row: row, Col: 0, Write: true, Name: taskMarkName(t), Content: mark,
 			Color: go3270.Yellow, Intense: true, Highlighting: go3270.Underscore,
 		})
-		if i == 0 || t.CardID == tp.follow {
+		if i == 0 || t.ID == tp.follow {
 			cursorRow, cursorCol = row, 1
 		}
 		// With tags, they come first, then the title in a field of its
@@ -357,21 +331,12 @@ func buildTaskConfirm(rows, cols int, now time.Time, tp *taskPageState) go3270.S
 		lines[i] = taskLine(t)
 	}
 	screen = appendConfirmList(screen, rows, cols, lines)
-	note := "Their Trello cards will be marked complete and taken off their lists."
-	recurs, listed := countFunc(ts, isRecurring), countFunc(ts, inTasklist)
-	switch cards := len(ts) - recurs - listed; {
-	case listed == len(ts):
+	note := "Tasklist tasks are deleted; recurring tasks come due again."
+	switch countFunc(ts, isRecurring) {
+	case 0:
 		note = "They will be deleted from their tasklists."
-	case recurs == len(ts):
+	case len(ts):
 		note = "They will be marked complete now, and come due again as scheduled."
-	case listed > 0 && recurs > 0 && cards > 0:
-		note = "Tasklist tasks are deleted, cards archived and recurring tasks rescheduled."
-	case listed > 0 && recurs > 0:
-		note = "Tasklist tasks are deleted; recurring tasks come due again."
-	case listed > 0:
-		note = "Trello cards will be taken off their lists; tasklist tasks are deleted."
-	case recurs > 0:
-		note = "Trello cards will be taken off their lists; recurring tasks come due again."
 	}
 	screen = append(screen, placeLine(rows-3, cols, line{{Content: note, Color: go3270.Turquoise}})...)
 	screen = append(screen, placeLine(rows-2, cols, line{{Content: "Press PF4 to complete them, or PF3 to go back.", Color: go3270.White, Intense: true}})...)
@@ -419,9 +384,9 @@ func (tp *taskPageState) recordMarks(values map[string]string, all []tasks.Task)
 		}
 		switch strings.ToUpper(v) {
 		case "":
-			delete(tp.marked, t.CardID)
+			delete(tp.marked, t.ID)
 		case "X":
-			tp.marked[t.CardID] = true
+			tp.marked[t.ID] = true
 		default:
 			return fmt.Sprintf("%s: type X to mark it, not %q.", taskName(t), v)
 		}
@@ -435,8 +400,8 @@ func (tp *taskPageState) markedTasks(all []tasks.Task) []tasks.Task {
 	var out []tasks.Task
 	open := map[string]bool{}
 	for _, t := range all {
-		open[t.CardID] = true
-		if tp.marked[t.CardID] {
+		open[t.ID] = true
+		if tp.marked[t.ID] {
 			out = append(out, t)
 		}
 	}
@@ -456,8 +421,8 @@ const (
 	taskListConfirm                         // the confirmation for archiving
 	taskListAdd                             // the add-task screen
 	taskListMove                            // the move-task screen, for tp.moving
-	taskListBrowse                          // the Trello lists, to pick one to show
-	taskListDetails                         // the details of tp.detailsOf, or for a recurring task, its screen
+	taskListBrowse                          // the tasklists, to pick one to show
+	taskListDetails                         // tp.detailsOf's own screen
 	taskListRecurring                       // the recurring task screen, to add one
 	taskListLeave                           // back: the dashboard, or from a list, the lists
 )
@@ -562,13 +527,13 @@ func (tp *taskPageState) reorder(resp go3270.Response, all []tasks.Task, src Tas
 	// Its list's tasks, in order.
 	var list []tasks.Task
 	for _, x := range all {
-		if x.Dest.ListID == t.Dest.ListID {
+		if x.Dest.List == t.Dest.List {
 			list = append(list, x)
 		}
 	}
-	i := slices.IndexFunc(list, func(x tasks.Task) bool { return x.CardID == t.CardID })
+	i := slices.IndexFunc(list, func(x tasks.Task) bool { return x.ID == t.ID })
 	up := resp.AID == go3270.AIDPF10
-	var pos, where string
+	before, where := 0, "up"
 	switch {
 	case up && i == 0:
 		fail(fmt.Sprintf("%s is already at the top of its list.", taskName(t)))
@@ -576,34 +541,21 @@ func (tp *taskPageState) reorder(resp go3270.Response, all []tasks.Task, src Tas
 	case !up && i == len(list)-1:
 		fail(fmt.Sprintf("%s is already at the bottom of its list.", taskName(t)))
 		return
-	case up && i == 1:
-		pos, where = "top", "up"
 	case up:
-		pos, where = midpoint(list[i-2].Pos, list[i-1].Pos), "up"
-	case i == len(list)-2:
-		pos, where = "bottom", "down"
+		before = list[i-1].Entry.ID
 	default:
-		pos, where = midpoint(list[i+1].Pos, list[i+2].Pos), "down"
-	}
-	if inTasklist(t) {
-		// Use stable IDs instead of Trello positions for a tasklist's task.
-		before := 0
-		if up {
-			before = list[i-1].Entry.ID
-		} else if i+2 < len(list) {
+		where = "down"
+		if i+2 < len(list) {
 			before = list[i+2].Entry.ID
 		}
-		pos = strconv.Itoa(before)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
-	defer cancel()
-	if err := src.Reposition(ctx, t, pos); err != nil {
+	if err := src.Reposition(t, before); err != nil {
 		logf("moving task %q %s: %v", t.Title, where, err)
 		fail(fmt.Sprintf("%s was not moved: %v", taskName(t), err))
 		return
 	}
 	logf("moved task %q %s", t.Title, where)
-	tp.follow = t.CardID
+	tp.follow = t.ID
 	tp.message = fmt.Sprintf("Moved %q %s.", t.Title, where)
 }
 
@@ -617,16 +569,11 @@ func (tp *taskPageState) target(resp go3270.Response, all []tasks.Task, doing, k
 	case len(marked) > 1:
 		return t, "Mark only one task " + doing + ", or none and put the cursor on it."
 	}
-	i := slices.IndexFunc(all, func(x tasks.Task) bool { return x.CardID == tp.rowCards[resp.Row] })
+	i := slices.IndexFunc(all, func(x tasks.Task) bool { return x.ID == tp.rowTasks[resp.Row] })
 	if i < 0 {
 		return t, "Mark a task with X, or put the cursor on one, then press " + key + "."
 	}
 	return all[i], ""
-}
-
-// midpoint is the Trello position halfway between a and b.
-func midpoint(a, b float64) string {
-	return strconv.FormatFloat((a+b)/2, 'f', -1, 64)
 }
 
 // handleConfirm acts on a key pressed on the confirmation of archiving,
@@ -647,17 +594,14 @@ func (tp *taskPageState) handleConfirm(resp go3270.Response, src TaskSource, log
 	done := 0
 	tp.message, tp.isError = "", false
 	for _, t := range tp.confirming {
-		ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
-		err := src.Archive(ctx, t)
-		cancel()
-		if err != nil {
+		if err := src.Archive(t); err != nil {
 			logf("completing task %q: %v", t.Title, err)
 			tp.message = fmt.Sprintf("Completed %d of %d. %s was not completed: %v", done, n, taskName(t), err)
 			tp.isError = true
 			break
 		}
 		logf("completed task %q", t.Title)
-		delete(tp.marked, t.CardID)
+		delete(tp.marked, t.ID)
 		done++
 	}
 	if !tp.isError {
@@ -665,15 +609,6 @@ func (tp *taskPageState) handleConfirm(resp go3270.Response, src TaskSource, log
 	}
 	tp.confirming = nil
 	return true
-}
-
-// taskBackend is c as a CardBackend, nil (not a nil *tasks.Cache in an
-// interface) when c is nil.
-func taskBackend(c *tasks.Cache) CardBackend {
-	if c == nil {
-		return nil
-	}
-	return c
 }
 
 // taskSource is what the session's task screen shows and changes; nil for
@@ -689,7 +624,7 @@ func (s *session) backToTasks(said string, isError bool) {
 
 // drawTasks draws the task screen.
 func (s *session) drawTasks(now time.Time) frame {
-	snap := tasks.Snapshot{Err: errors.New("no Trello lists are linked")}
+	snap := tasks.Snapshot{Err: errors.New("tasks are not available")}
 	if src := s.taskSource(); src != nil {
 		snap = src.Snapshot()
 	}
@@ -701,7 +636,6 @@ func (s *session) drawTasks(now time.Time) frame {
 
 // keyTasks acts on a key on the task screen.
 func (s *session) keyTasks(resp go3270.Response) {
-	backend := s.cfg.screenBackend(s.user)
 	src := s.taskSource()
 	fail := func(why string) { s.tasks.message, s.tasks.isError = why, true }
 	switch s.tasks.handleList(resp, s.shownTasks, s.totalPages, src, s.logf) {
@@ -713,23 +647,19 @@ func (s *session) keyTasks(resp go3270.Response) {
 	case taskListConfirm:
 		s.mode = modeConfirm
 	case taskListAdd:
-		if s.tasks.adder(backend) == nil {
-			fail("Link Trello in SETTINGS to add tasks to it; PF2 adds a recurring task.")
+		if s.taskAdder() == nil {
+			fail("Tasklists are not available; PF2 adds a recurring task.")
 			return
 		}
 		s.mode, s.addTask = modeAddTask, addTaskState{}
 	case taskListMove:
 		s.mode, s.moveTask = modeMoveTask, startMove(src, s.tasks.moving)
 	case taskListDetails:
-		if inTasklist(s.tasks.detailsOf) {
-			s.mode, s.entry = modeEntry, startEntry(*s.tasks.detailsOf.Entry)
-			return
-		}
 		if r, ok := recurringOf(s.tasks.detailsOf); ok {
 			s.mode, s.recurring = modeRecurring, startRecurring(s.cfg.Recurring, s.user.ID, r.ID)
 			return
 		}
-		s.mode, s.taskDetails = modeTaskDetails, startDetails(backend, s.tasks.detailsOf)
+		s.mode, s.entry = modeEntry, startEntry(*s.tasks.detailsOf.Entry)
 	case taskListRecurring:
 		if s.cfg.Recurring == nil || s.user == nil {
 			fail("Recurring tasks are not available.")
@@ -737,12 +667,12 @@ func (s *session) keyTasks(resp go3270.Response) {
 		}
 		s.mode, s.recurring = modeRecurring, startRecurring(s.cfg.Recurring, s.user.ID, 0)
 	case taskListBrowse:
-		if backend == nil {
-			fail("No Trello lists are linked; link them in SETTINGS.")
+		if s.cfg.Tasklists == nil {
+			fail("Tasklists are not available.")
 			return
 		}
 		if s.tasks.view == nil {
-			s.ownTasks, s.browse = s.tasks, startBrowse(backend)
+			s.ownTasks, s.browse = s.tasks, startBrowse(src)
 		}
 		s.mode = modeBrowse
 	}

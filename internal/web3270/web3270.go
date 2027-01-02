@@ -249,7 +249,7 @@ func (s *Supervisor) Reconcile() {
 	if !want {
 		s.problem = ""
 		if s.enabled && domain == "" {
-			s.problem = "no TLS domain is set (admin menu option 9)"
+			s.problem = "no TLS domain is set (admin menu option 8)"
 		} else if s.enabled && bin == "" {
 			s.problem = s.c.Bin + " is not installed"
 		}

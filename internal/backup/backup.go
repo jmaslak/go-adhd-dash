@@ -9,7 +9,7 @@
 // holds, then adhd-dash-users.json, adhd-dash.db and each user's
 // tasklists, as tasklists/3.json for user 3, each if there was one. One made while the database held only checklists has it as
 // adhd-dash-checklists.db, which is restored the same. The users file
-// holds password hashes and Google and Trello tokens, so archives, and
+// holds password hashes and Google tokens, so archives, and
 // their directory, are readable only by their owner.
 package backup
 

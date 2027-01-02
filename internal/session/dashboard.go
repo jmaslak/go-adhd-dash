@@ -116,7 +116,7 @@ func buildDashboard(rows, cols int, v view, page int, luName string) (screen go3
 		row++ // spacer
 	}
 
-	screen = append(screen, placeLine(row, cols, taskHeader(v, open, shownPage, totalPages, len(pageEntries)))...)
+	screen = append(screen, placeLine(row, cols, taskHeader(open, shownPage, totalPages, len(pageEntries)))...)
 	row++
 	checklistAt = map[int]int{}
 	for _, e := range pageEntries {
@@ -126,7 +126,7 @@ func buildDashboard(rows, cols int, v view, page int, luName string) (screen go3
 		screen = append(screen, placeLine(row, cols, e.line)...)
 		row++
 	}
-	if v.TasksErr == nil && !v.TasksLoading && len(entries) == 0 {
+	if len(entries) == 0 {
 		screen = append(screen, placeLine(row, cols, line{{Content: "All tasks completed!"}})...)
 	}
 
@@ -574,13 +574,8 @@ func agendaContent(v view, limit, cols int) []line {
 
 // taskHeader titles the task list with its count of open tasks and page,
 // pointing to the next page when the agenda has left this one no room for
-// tasks, and noting tasks not yet or no longer fetched.
-func taskHeader(v view, open, page, totalPages, onPage int) line {
-	l := line{{Content: "TASKS", Color: go3270.Turquoise, Intense: true}}
-	status, ok := tasksStatus(v.TasksErr, v.TasksFetched, v.TasksLoading)
-	if !ok {
-		return append(l, status)
-	}
+// tasks.
+func taskHeader(open, page, totalPages, onPage int) line {
 	info := fmt.Sprintf("%d open", open)
 	if totalPages > 1 {
 		info += fmt.Sprintf(", page %d/%d", page+1, totalPages)
@@ -588,27 +583,7 @@ func taskHeader(v view, open, page, totalPages, onPage int) line {
 	if onPage == 0 && open > 0 {
 		info += ", PF8 to see them"
 	}
-	l = append(l, go3270.Field{Content: info, Color: go3270.Blue})
-	if status.Content != "" {
-		l = append(l, status)
-	}
-	return l
-}
-
-// tasksStatus notes, for a task list's heading, that the tasks are still
-// being fetched from Trello for the first time, could not be fetched, or
-// are left from a fetch before one that failed; it is empty when they are
-// as fetched. ok is false when there are no tasks to list.
-func tasksStatus(err error, fetched time.Time, loading bool) (note go3270.Field, ok bool) {
-	switch {
-	case loading:
-		return go3270.Field{Content: "fetching from Trello", Color: go3270.Blue}, false
-	case err != nil && fetched.IsZero():
-		return go3270.Field{Content: err.Error(), Color: go3270.Red}, false
-	case err != nil:
-		return go3270.Field{Content: fmt.Sprintf("stale, from %s: %s", fetched.Format("15:04"), err), Color: go3270.Yellow}, true
-	}
-	return go3270.Field{}, true
+	return line{{Content: "TASKS", Color: go3270.Turquoise, Intense: true}, {Content: info, Color: go3270.Blue}}
 }
 
 // taskEntry is one line of the dashboard's task list, with the ID of the
@@ -750,7 +725,7 @@ type dashboardState struct {
 // drawDashboard draws the dashboard.
 func (s *session) drawDashboard(now time.Time) frame {
 	light, keys := s.cfg.lightFor(s.user)
-	v := gather(s.cfg, now, s.cfg.agendaFor(s.user), s.cfg.tasksFor(s.user), ownerOf(s.user), light)
+	v := gather(s.cfg, now, s.cfg.agendaFor(s.user), ownerOf(s.user), light)
 	v.BusyKeys, v.Message = keys != nil, s.message
 	if v.HasTimer {
 		v.NoFlash = prefsOf(s.cfg.Users, ownerOf(s.user)).NoFlash

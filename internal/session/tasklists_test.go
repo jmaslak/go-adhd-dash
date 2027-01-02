@@ -4,7 +4,6 @@
 package session
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,11 +39,11 @@ func TestTasklistTask(t *testing.T) {
 	if !edit.save(map[string]string{"title": "Dentist"}, cfg.Tasklists, 1, noLog) {
 		t.Fatal(edit.message)
 	}
-	v := gather(cfg, now, nil, nil, 1, nil)
+	v := gather(cfg, now, nil, 1, nil)
 	if len(v.Tasks) != 1 || v.Tasks[0].Title != "Dentist" {
 		t.Fatal(v.Tasks)
 	}
-	if err := src.Archive(t.Context(), task); err != nil {
+	if err := src.Archive(task); err != nil {
 		t.Fatal(err)
 	}
 	if len(src.Snapshot().Tasks) != 0 {
@@ -54,8 +53,7 @@ func TestTasklistTask(t *testing.T) {
 
 func TestTasklists(t *testing.T) {
 	store := &tasklist.Store{Dir: t.TempDir()}
-	remote := &fakeTasks{}
-	u := userTasks{owner: 1, tasklists: store, trello: remote, now: time.Now}
+	u := userTasks{owner: 1, tasklists: store, now: time.Now}
 	tp := taskPageState{}
 	if tp.handleList(go3270.Response{AID: go3270.AIDPF4}, nil, 1, u, noLog) != taskListAdd {
 		t.Fatal("PF4 did not open Add")
@@ -100,33 +98,29 @@ func TestTasklists(t *testing.T) {
 			}
 		}
 		text := strings.Join(screenText(t, screen, 24, 80), "\n")
-		if !strings.Contains(text, " Inbox") || strings.Contains(text, "/ Inbox") || !strings.Contains(text, "Work / Today") {
+		if !strings.Contains(text, " Inbox") || !strings.Contains(text, " Home") {
 			t.Fatal(text)
 		}
-		leave, _ := a.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{"title": title, "board": number}}, u, time.UTC)
+		leave, _ := a.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{"title": title, "list": number}}, u, time.UTC)
 		if !leave {
 			t.Fatal(a.message)
 		}
 	}
-	add("Card", "1")
-	add("Call", "3")
-	add("Shop", "3")
-	add("Clean", "3")
-	if !slices.Equal(remote.added, []string{"l1:Card"}) {
-		t.Fatal(remote.added)
-	}
-	home := tasklistDest(tasklist.List{Name: "Home"})
+	add("Call", "2")
+	add("Shop", "2")
+	add("Clean", "2")
+	home := tasklistDest(tasklist.List{Name: "Home", Shown: true})
 	b := startBrowse(u)
 	_, d, ok := b.handle(go3270.Response{AID: go3270.AIDEnter, Values: map[string]string{listSelName(home): "X"}})
 	if !ok || d != home {
 		t.Fatal(d)
 	}
-	v := newListView(u, d)
+	v := &listView{u, d}
 	all := v.Snapshot().Tasks
 	if len(all) != 3 || all[0].Title != "Call" {
 		t.Fatal(all)
 	}
-	tp = taskPageState{view: v, marked: map[string]bool{all[0].CardID: true}}
+	tp = taskPageState{view: v, marked: map[string]bool{all[0].ID: true}}
 	tp.reorder(go3270.Response{AID: go3270.AIDPF11}, all, v, noLog)
 	all = v.Snapshot().Tasks
 	if all[1].Title != "Call" {
@@ -135,18 +129,17 @@ func TestTasklists(t *testing.T) {
 	if tp.handleList(go3270.Response{AID: go3270.AIDPF5}, all, 1, v, noLog) != taskListMove {
 		t.Fatal(tp.message)
 	}
-	remote.boardsErr = errNoTrello
 	m := startMove(v, tp.moving)
-	if len(m.dests) != 2 || m.dests[1] != tasklistDest(tasklist.List{Name: "Inbox"}) {
+	if len(m.dests) != 2 || m.dests[1] != tasklistDest(tasklist.List{Name: "Inbox", Shown: true}) {
 		t.Fatal(m.dests)
 	}
-	if err := v.Move(t.Context(), all[1], m.dests[1]); err != nil {
+	if err := v.Move(all[1], m.dests[1]); err != nil {
 		t.Fatal(err)
 	}
 	if len(v.Snapshot().Tasks) != 2 {
 		t.Fatal("move failed")
 	}
-	if _, err := tp.adder(u).Add(t.Context(), "Read", time.Time{}, d); err != nil {
+	if err := tp.adder(u).Add("Read", time.Time{}, d); err != nil {
 		t.Fatal(err)
 	}
 	if got := v.Snapshot().Tasks; len(got) != 3 || got[2].Title != "Read" {
@@ -243,13 +236,13 @@ func TestTasklistSelection(t *testing.T) {
 	if len(snap.Tasks) != 1 || snap.Tasks[0].Title != "Shop" || snap.Tasks[0].Number != 1 {
 		t.Fatal(snap)
 	}
-	v := gather(cfg, now, nil, nil, 1, nil)
+	v := gather(cfg, now, nil, 1, nil)
 	if len(v.Tasks) != 1 || v.Tasks[0].Title != "Shop" {
 		t.Fatal(v.Tasks)
 	}
-	cards, err := u.Cards(t.Context(), tasklistDest(tasklist.List{Name: "Calls"}))
-	if err != nil || len(cards) != 1 || cards[0].Title != "Call" {
-		t.Fatal(cards, err)
+	ts, err := u.ListTasks(tasklistDest(tasklist.List{Name: "Calls"}))
+	if err != nil || len(ts) != 1 || ts[0].Title != "Call" {
+		t.Fatal(ts, err)
 	}
 	p = open()
 	if p.original[0].Shown || !p.original[1].Shown {
@@ -331,47 +324,23 @@ func TestTasklistTags(t *testing.T) {
 	}
 }
 
-// TestListsWithoutTrello checks that the tasklists are listed when Trello
-// cannot be read, saying why its lists are missing, and with no error for a
-// user without Trello.
-func TestListsWithoutTrello(t *testing.T) {
+// TestTasklistsUnreadable checks that tasklists that cannot be read say so
+// where they would be listed.
+func TestTasklistsUnreadable(t *testing.T) {
 	dir := t.TempDir()
-	store := &tasklist.Store{Dir: dir}
-	remote := &fakeTasks{}
-	u := userTasks{owner: 1, tasklists: store, trello: remote, now: time.Now}
-	browse := func(u userTasks) string {
-		t.Helper()
-		b := startBrowse(u)
-		screen, _, _ := buildBrowse(24, 80, now, &b)
-		return strings.Join(screenText(t, screen, 24, 80), "\n")
-	}
-	const failed = "Could not read your"
-
-	if text := browse(u); strings.Contains(text, failed) || !strings.Contains(text, "Work / Today") || !strings.Contains(text, " Inbox") || strings.Contains(text, "/ Inbox") {
-		t.Errorf("both read:\n%s", text)
-	}
-	remote.boardsErr = errors.New("401 Unauthorized")
-	if text := browse(u); !strings.Contains(text, "Could not read your Trello boards: 401 Unauthorized") || !strings.Contains(text, " Inbox") || strings.Contains(text, "/ Inbox") {
-		t.Errorf("Trello failing:\n%s", text)
-	}
-	alone := u
-	alone.trello = nil
-	if text := browse(alone); strings.Contains(text, failed) || !strings.Contains(text, " Inbox") || strings.Contains(text, "/ Inbox") {
-		t.Errorf("no Trello linked:\n%s", text)
-	}
-
-	// The other way about, Trello's are listed.
-	remote.boardsErr = nil
 	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if text := browse(u); !strings.Contains(text, "Could not read your tasklists") || strings.Contains(text, "Trello boards") || !strings.Contains(text, "Work / Today") {
-		t.Errorf("tasklists failing:\n%s", text)
+	u := userTasks{owner: 1, tasklists: &tasklist.Store{Dir: dir}, now: time.Now}
+	b := startBrowse(u)
+	screen, _, _ := buildBrowse(24, 80, now, &b)
+	if text := strings.Join(screenText(t, screen, 24, 80), "\n"); !strings.Contains(text, "Could not read your tasklists") {
+		t.Errorf("picking a list:\n%s", text)
 	}
 	a := addTaskState{}
-	screen, _, _ := buildAddTask(24, 80, now, u, &a)
-	if text := strings.Join(screenText(t, screen, 24, 80), "\n"); !strings.Contains(text, "could not read your tasklists") || !strings.Contains(text, "Work / Today") {
-		t.Errorf("adding, with tasklists failing:\n%s", text)
+	screen, _, _ = buildAddTask(24, 80, now, u, &a)
+	if text := strings.Join(screenText(t, screen, 24, 80), "\n"); !strings.Contains(text, "could not read your tasklists") {
+		t.Errorf("adding:\n%s", text)
 	}
 }
 
@@ -416,15 +385,15 @@ func TestTasklistLog(t *testing.T) {
 }
 
 // TestDashboardTasklistsErr checks that tasklists that cannot be read are a
-// row of their own on the dashboard, and not taken for a failure of Trello.
+// row of their own on the dashboard.
 func TestDashboardTasklistsErr(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	v := gather(Config{Tasklists: &tasklist.Store{Dir: dir}}, now, nil, nil, 1, nil)
-	if v.TasklistsErr == nil || v.TasksErr != nil {
-		t.Fatalf("tasklists: %v, Trello: %v", v.TasklistsErr, v.TasksErr)
+	v := gather(Config{Tasklists: &tasklist.Store{Dir: dir}}, now, nil, 1, nil)
+	if v.TasklistsErr == nil {
+		t.Fatal("no error")
 	}
 	v.Tasks = someTasks(2)
 	entries, open := taskEntries(v)
@@ -435,30 +404,22 @@ func TestDashboardTasklistsErr(t *testing.T) {
 	if l[0].Content != "[tasklist]" || !strings.Contains(l[1].Content, "reading tasklists") || l[1].Color != go3270.Red {
 		t.Errorf("row %+v", l)
 	}
-	if note, ok := tasksStatus(v.TasksErr, v.TasksFetched, v.TasksLoading); !ok || note.Content != "" {
-		t.Errorf("heading says %q", note.Content)
-	}
 }
 
 // TestMarkedKinds checks that the confirmation of completing tasks, and the
 // refusal to move them, speak only of the kinds of task marked.
 func TestMarkedKinds(t *testing.T) {
-	card := tasks.Task{Title: "Card", CardID: "c1"}
-	listed := tasks.Task{Title: "Call", CardID: tasklistCard + "1", Entry: &tasklist.Entry{ID: 1}}
-	recurs := tasks.Task{Title: "Water plants", CardID: recurringCard + "1:2026-10-02:540"}
+	listed := tasks.Task{Title: "Call", ID: tasklistPrefix + "1", Entry: &tasklist.Entry{ID: 1}}
+	recurs := tasks.Task{Title: "Water plants", ID: recurringPrefix + "1:2026-10-02:540"}
 	const alone = "Recurring tasks cannot be moved; unmark them first."
 	for _, c := range []struct {
 		marked []tasks.Task
 		note   string
 		move   string // why PF5 will not move them; "" if it will
 	}{
-		{[]tasks.Task{card}, "Their Trello cards will be marked complete and taken off their lists.", ""},
 		{[]tasks.Task{listed}, "They will be deleted from their tasklists.", ""},
 		{[]tasks.Task{recurs}, "They will be marked complete now, and come due again as scheduled.", alone},
-		{[]tasks.Task{card, listed}, "Trello cards will be taken off their lists; tasklist tasks are deleted.", ""},
-		{[]tasks.Task{card, recurs}, "Trello cards will be taken off their lists; recurring tasks come due again.", alone},
 		{[]tasks.Task{listed, recurs}, "Tasklist tasks are deleted; recurring tasks come due again.", alone},
-		{[]tasks.Task{card, listed, recurs}, "Tasklist tasks are deleted, cards archived and recurring tasks rescheduled.", alone},
 	} {
 		tp := taskPageState{confirming: c.marked, marked: map[string]bool{}}
 		screen := buildTaskConfirm(24, 80, now, &tp)
@@ -466,7 +427,7 @@ func TestMarkedKinds(t *testing.T) {
 			t.Errorf("want %q:\n%s", c.note, text)
 		}
 		for _, m := range c.marked {
-			tp.marked[m.CardID] = true
+			tp.marked[m.ID] = true
 		}
 		tp.handleList(go3270.Response{AID: go3270.AIDPF5}, c.marked, 1, &fakeTasks{}, noLog)
 		if tp.message != c.move {

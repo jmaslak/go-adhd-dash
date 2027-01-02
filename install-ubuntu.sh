@@ -147,7 +147,7 @@ fi
 # web3270, a TN3270 terminal in the browser, released as programs only,
 # under moshix's own license (MSL-1.0: read it, at
 # https://github.com/moshix/web3270/blob/4.2.9/LICENSE, before using it). The
-# server runs it only once it is enabled on its admin menu (option 10).
+# server runs it only once it is enabled on its admin menu (option 9).
 web3270_prog=/usr/local/bin/web3270
 web3270_tag=4.2.9
 web3270_version=4.2.9.2
@@ -205,12 +205,12 @@ else
 #
 # To serve it directly, without a web server in front, with certificates
 # from Let's Encrypt (kept in $home/adhd-dash-certs), set the TLS domain on
-# the admin menu (option 9; it is kept in $home/adhd-dash-tls-domain.txt).
+# the admin menu (option 8; it is kept in $home/adhd-dash-tls-domain.txt).
 # That makes -port TLS, serves the web pages over HTTPS on 443, and answers
 # Let's Encrypt on 80; the domain must resolve to this machine, -host must
 # be reachable on 80 and 443, and -http-port 0 stops the plain HTTP pages:
 #   ADHD_DASH_OPTS="-host 0.0.0.0 -port 3270 -http-port 0"
-# The web terminal (web3270, option 10), once enabled, is then served over
+# The web terminal (web3270, option 9), once enabled, is then served over
 # HTTPS on 32700, and reached from the site at /3270.
 #
 # After a change: sudo systemctl restart adhd-dash

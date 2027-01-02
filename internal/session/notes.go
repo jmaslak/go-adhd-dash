@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -18,13 +17,13 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 )
 
-// The notes screen (PF4 on a task's own screen) edits a task's notes: for a
-// Trello card, its description. Each row is a field, then a mark, which is
+// The notes screen (PF4 on a task's own screen) edits a task's notes.
+// Each row is a field, then a mark, which is
 // not typed over, if the line goes on in the next row, the terminal having
 // no lines longer than its screen.
 //
-// Notes come from elsewhere, and may hold lines and characters the terminal
-// cannot show, so each row keeps its text as it was, and only what is typed
+// Notes may have been typed on another terminal, or by hand into the file,
+// and hold lines and characters this one cannot show, so each row keeps its text as it was, and only what is typed
 // over changes.
 const (
 	ntTitleRow = 1
@@ -281,7 +280,7 @@ func (n *notesState) take(values map[string]string) {
 // in the next, PF7 and PF8 page, and PF9 inserts a blank row above the
 // cursor's. Enter only moves to the next row, as it is pressed out of habit
 // at the end of a line.
-func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context, was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
+func (n *notesState) handle(resp go3270.Response, save func(was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
 	if n.ask != askNothing {
 		return n.answer(resp.AID, save, logf)
 	}
@@ -353,7 +352,7 @@ func (n *notesState) handle(resp go3270.Response, save func(ctx context.Context,
 // does. Only PF4 does what it asks; PF3 goes back to editing, with what was
 // typed kept; any other key leaves it up. Notes found changed elsewhere are
 // asked about in turn, and any other failure is told on the notes screen.
-func (n *notesState) answer(aid go3270.AID, save func(ctx context.Context, was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
+func (n *notesState) answer(aid go3270.AID, save func(was *string, notes string) error, logf func(string, ...any)) (back bool, saved *string) {
 	asked := n.ask
 	switch aid {
 	case go3270.AIDPF3:
@@ -372,9 +371,7 @@ func (n *notesState) answer(aid go3270.AID, save func(ctx context.Context, was *
 		was = nil
 	}
 	notes := n.notes()
-	ctx, cancel := context.WithTimeout(context.Background(), taskChangeTimeout)
-	defer cancel()
-	err := save(ctx, was, notes)
+	err := save(was, notes)
 	if errors.Is(err, tasklist.ErrNotesChanged) {
 		n.ask = askOverwrite
 		return false, nil
@@ -388,10 +385,10 @@ func (n *notesState) answer(aid go3270.AID, save func(ctx context.Context, was *
 	return true, &notes
 }
 
-// openNotes opens the notes screen for the task, called title, on the
-// screen shown, to come back to it.
+// openNotes edits notes, those of the tasklist task titled title whose
+// screen is shown.
 func (s *session) openNotes(title, notes string) {
-	s.notesOf, s.mode, s.notes = s.mode, modeNotes, startNotes(title, notes, s.codepage)
+	s.mode, s.notes = modeNotes, startNotes(title, notes, s.codepage)
 }
 
 // drawNotes draws the notes screen.
@@ -399,37 +396,21 @@ func (s *session) drawNotes(now time.Time) frame {
 	return newFrame(s.notes.build(s.rows, s.cols, now))
 }
 
-// keyNotes acts on a key on the notes screen.
+// keyNotes acts on a key on the notes screen. Notes saved are shown on the
+// task's own screen, which says so.
 func (s *session) keyNotes(resp go3270.Response) {
 	src := s.taskSource()
-	back, saved := s.notes.handle(resp, func(ctx context.Context, was *string, notes string) error {
+	back, saved := s.notes.handle(resp, func(was *string, notes string) error {
 		if src == nil {
 			return errors.New("changing notes is not available")
 		}
-		return src.SetNotes(ctx, s.tasks.detailsOf, was, notes)
+		return src.SetNotes(s.tasks.detailsOf, was, notes)
 	}, s.logf)
 	if back {
-		s.mode = s.notesOf
+		s.mode = modeEntry
 	}
 	if saved != nil {
-		s.notesSaved(*saved)
-	}
-}
-
-// notesSaved shows notes, as saved, on the task's own screen, and says so
-// there.
-func (s *session) notesSaved(notes string) {
-	const said = "Saved the notes."
-	if s.notesOf == modeEntry {
 		l := &s.entry
-		l.entry.Notes, l.was.Notes, l.message, l.isError = notes, notes, said, false
-		return
-	}
-	d := &s.taskDetails
-	d.details.Notes, d.message, d.isError = notes, said, false
-	// As Trello has them now: if it tidied them, editing them again would
-	// find them changed.
-	if fresh := startDetails(s.cfg.screenBackend(s.user), s.tasks.detailsOf); fresh.err == nil {
-		d.details = fresh.details
+		l.entry.Notes, l.was.Notes, l.message, l.isError = *saved, *saved, "Saved the notes.", false
 	}
 }

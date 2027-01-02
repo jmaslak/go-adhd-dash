@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,32 +13,25 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
-	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
-// tasklistCard starts a tasklist's task's card ID, its entry's ID after it.
-const tasklistCard = "tasklist:"
+// tasklistPrefix starts a tasklist's task's ID, its entry's ID after it.
+const tasklistPrefix = "tasklist:"
 
 // tasklistDashTag is where a task's tags go, in the dashboard's task list,
 // for why the tasklists could not be read.
 const tasklistDashTag = "[tasklist]"
 
-// inTasklist reports whether t is a tasklist's task, not a card.
-func inTasklist(t tasks.Task) bool { return t.Entry != nil }
-
-// withEntries is cards, then the tasks on those of owner's tasklists that
-// are shown.
-func withEntries(s *tasklist.Store, owner int, cards []tasks.Task, loc *time.Location) ([]tasks.Task, error) {
+// withEntries is the tasks on those of owner's tasklists that are shown.
+func withEntries(s *tasklist.Store, owner int, loc *time.Location) ([]tasks.Task, error) {
 	lists, entries, err := s.Load(owner)
-	return appendEntries(cards, slices.DeleteFunc(lists, func(l tasklist.List) bool { return !l.Shown }), entries, loc), err
+	return entryTasks(slices.DeleteFunc(lists, func(l tasklist.List) bool { return !l.Shown }), entries, loc), err
 }
 
-// appendEntries is cards, then those of entries on lists, numbered on from
-// them, each with its list's tag, if it has one, and its due date in
-// loc. The cards
-// are clipped, so that sessions sharing them never append over each other.
-func appendEntries(cards []tasks.Task, lists []tasklist.List, entries []tasklist.Entry, loc *time.Location) []tasks.Task {
-	out := slices.Clip(cards)
+// entryTasks is those of entries on lists, as tasks numbered from 1, each
+// with its list's tag, if it has one, and its due date in loc.
+func entryTasks(lists []tasklist.List, entries []tasklist.Entry, loc *time.Location) []tasks.Task {
+	var out []tasks.Task
 	for i, e := range entries {
 		j := slices.IndexFunc(lists, func(l tasklist.List) bool { return l.Name == e.List })
 		if j < 0 {
@@ -51,8 +43,8 @@ func appendEntries(cards []tasks.Task, lists []tasklist.List, entries []tasklist
 			tags = append(tags, d.Tag)
 		}
 		// One that is no date, as if typed into the file, is none.
-		due, _ := parseDue(e.Due, time.Time{}, loc)
-		out = append(out, tasks.Task{Number: len(out) + 1, Title: e.Title, Dest: d, Tags: tags, Due: due, Entry: &entries[i], CardID: tasklistCard + strconv.Itoa(e.ID)})
+		due, _ := parseDue(e.Due, loc)
+		out = append(out, tasks.Task{Number: len(out) + 1, Title: e.Title, Dest: d, Tags: tags, Due: due, Entry: &entries[i], ID: tasklistPrefix + strconv.Itoa(e.ID)})
 	}
 	return out
 }
@@ -78,8 +70,8 @@ type entryState struct {
 	// it before.
 	entry, was tasklist.Entry
 
-	// shown is the title as its field shows it: cut short, for one from
-	// Trello longer than the field.
+	// shown is the title as its field shows it: cut short, for one longer
+	// than the field, as one typed on a wider terminal can be.
 	shown string
 
 	// message reports the last key's outcome; isError colors it.
@@ -160,7 +152,7 @@ func (l *entryState) stay(store *tasklist.Store, owner int, logf func(string, ..
 		return
 	}
 	logf("had task %q stay on %s", l.was.Title, l.entry.List)
-	l.entry.ReturnTo, l.entry.ReturnOn, l.entry.ReturnTrello = "", "", nil
+	l.entry.ReturnTo, l.entry.ReturnOn = "", ""
 	l.message = "It stays on this list."
 }
 
@@ -184,7 +176,7 @@ func (l *entryState) save(values map[string]string, store *tasklist.Store, owner
 		l.message, l.isError = "Type the task's title.", true
 		return false
 	}
-	if _, err := parseDue(l.entry.Due, time.Time{}, time.UTC); err != nil {
+	if _, err := parseDue(l.entry.Due, time.UTC); err != nil {
 		l.message, l.isError, l.cursorOnDue = upperFirst(err.Error())+".", true, true
 		return false
 	}
@@ -202,69 +194,30 @@ func (l *entryState) save(values map[string]string, store *tasklist.Store, owner
 	return true
 }
 
-// The tasklists are offered as the lists of a board of their own, which has
-// no name, so that each is shown by its name alone. Trello's IDs are
-// hexadecimal, so its board's ID, tasklistBoard, is never one of them.
-const tasklistBoard = "tasklist"
-
-// tasklistDest is l as a list to add tasks to. As a Trello list has, it has
-// its tag only if its tasks are shown.
+// tasklistDest is l as a list to add tasks to. It has its tag only if its
+// tasks are shown.
 func tasklistDest(l tasklist.List) tasks.Destination {
-	d := tasks.Destination{BoardID: tasklistBoard, ListID: tasklistCard + l.Name, List: l.Name, Temporary: l.Temporary}
+	d := tasks.Destination{List: l.Name, Shown: l.Shown, Temporary: l.Temporary}
 	if l.Shown {
 		d.Tag = l.Tag
 	}
 	return d
 }
 
-// screenBackend is what the task screens add, look up and list u's tasks
-// through: their own tasks, or without tasklists, only their Trello; nil
-// for a user with neither.
-func (cfg Config) screenBackend(u *users.User) TaskBackend {
-	if cfg.Tasklists != nil && u != nil {
-		return cfg.ownTasks(u)
-	}
-	return taskBackend(cfg.tasksFor(u))
-}
-
-// Cards are the tasks on d, a Trello list or a tasklist, shown or not.
-func (u userTasks) Cards(ctx context.Context, d tasks.Destination) ([]tasks.Task, error) {
-	if d.BoardID != tasklistBoard {
-		if u.trello == nil {
-			return nil, errNoTrello
-		}
-		cards, err := u.trello.Cards(ctx, d)
-		if err != nil {
-			return nil, err
-		}
-		return u.withReturns(withDueTags(cards, u.now()))
-	}
+// ListTasks are the tasks on the tasklist d, shown or not.
+func (u userTasks) ListTasks(d tasks.Destination) ([]tasks.Task, error) {
 	now := u.now()
 	lists, entries, err := u.tasklists.Load(u.owner)
 	if err != nil {
 		return nil, err
 	}
-	return u.withReturns(withDueTags(appendEntries(nil, slices.DeleteFunc(lists, func(l tasklist.List) bool { return l.Name != d.List }), entries, now.Location()), now))
+	lists = slices.DeleteFunc(lists, func(l tasklist.List) bool { return l.Name != d.List })
+	return withReturns(withDueTags(entryTasks(lists, entries, now.Location()), now)), nil
 }
 
-// Details are a Trello card's details; a task on a tasklist has none.
-func (u userTasks) Details(ctx context.Context, id string) (tasks.Details, error) {
-	if u.trello == nil || strings.HasPrefix(id, tasklistCard) {
-		return tasks.Details{}, errNoTrello
-	}
-	return u.trello.Details(ctx, id)
-}
-
-// Add adds a task at the bottom of d, a Trello list or a tasklist. For a
-// tasklist, the number returned is 0.
-func (u userTasks) Add(ctx context.Context, title string, due time.Time, d tasks.Destination) (int, error) {
-	if d.BoardID == tasklistBoard {
-		return 0, u.tasklists.Save(u.owner, tasklist.Entry{Title: title, Due: dueField(due, due.Location()), List: d.List})
-	}
-	if u.trello == nil {
-		return 0, errNoTrello
-	}
-	return u.trello.Add(ctx, title, due, d)
+// Add adds a task at the bottom of the tasklist d.
+func (u userTasks) Add(title string, due time.Time, d tasks.Destination) error {
+	return u.tasklists.Save(u.owner, tasklist.Entry{Title: title, Due: dueField(due), List: d.List})
 }
 
 // drawEntry draws the screen of a task on a tasklist.
@@ -280,7 +233,6 @@ func (s *session) keyEntry(resp go3270.Response) {
 		s.mode = modeTasks
 	case go3270.AIDEnter:
 		if l.save(resp.Values, s.cfg.Tasklists, s.user.ID, s.logf) {
-			s.staleView()
 			s.backToTasks("Saved the task.", false)
 		}
 	case go3270.AIDPF4:
@@ -290,14 +242,5 @@ func (s *session) keyEntry(resp go3270.Response) {
 	case go3270.AIDPF6:
 		l.keepTyped(resp.Values)
 		l.stay(s.cfg.Tasklists, s.user.ID, s.logf)
-		s.staleView()
-	}
-}
-
-// staleView has the list shown on the task screen in place of the user's
-// own tasks, if there is one, read again, as a task on it has changed.
-func (s *session) staleView() {
-	if s.tasks.view != nil {
-		s.tasks.view.stale = true
 	}
 }

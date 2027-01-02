@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -25,11 +26,8 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/busy"
 	"github.com/jmaslak/go-adhd-dash/internal/checklist"
 	"github.com/jmaslak/go-adhd-dash/internal/db"
-	"github.com/jmaslak/go-adhd-dash/internal/faketrello"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
-	"github.com/jmaslak/go-adhd-dash/internal/returns"
 	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/timers"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 	"github.com/jmaslak/go-adhd-dash/internal/weather"
@@ -340,8 +338,8 @@ func (c *terminal) logIn(name, password, want string) {
 }
 
 // testServer is what sessions share, as main makes it, with everything
-// that leaves the machine faked: the users demo (an admin, with Trello
-// linked), kiosk (restricted) and door (a new-user account), all with the
+// that leaves the machine faked: the users demo (an admin, with more
+// tasks than fit on a page), kiosk (restricted) and door (a new-user account), all with the
 // password dashdemo, and admin, with its default one. auditPath is its
 // audit log. Screens redraw on their own only every hour.
 func testServer(t *testing.T) (cfg Config, auditPath string) {
@@ -357,18 +355,19 @@ func testServer(t *testing.T) (cfg Config, auditPath string) {
 	}
 
 	usersFile := filepath.Join(dir, "users.json")
-	check(faketrello.Seed(ctx, usersFile, "demo", "dashdemo"))
 	store := users.NewStore(usersFile)
+	_, _, err := store.Load() // which makes the file, with admin
+	check(err)
+	password, err := users.HashPassword(ctx, "dashdemo")
+	check(err)
 	check(store.Update(func(list *[]users.User, nextID func() int) error {
-		password := (*list)[len(*list)-1].Password
+		*list = append(*list, users.User{ID: nextID(), Name: "demo", Password: password, Admin: true})
 		*list = append(*list, users.User{ID: nextID(), Name: "kiosk", Password: password, Restricted: true})
 		*list = append(*list, users.User{ID: nextID(), Name: "door", Password: password, NewUser: true})
 		return nil
 	}))
 	check(store.SetSite(&users.Site{BaseURL: "https://dash.example.com/", Organization: "Example", Contact: "admin@example.com"}))
 	check(store.SetGoogleClient(&users.GoogleClient{ClientID: "id", ClientSecret: "secret"}))
-	trello := httptest.NewServer(faketrello.New(time.Now()))
-	t.Cleanup(trello.Close)
 	// No forecasts, nor readings: their screens say so.
 	sky := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(sky.Close)
@@ -383,8 +382,12 @@ func testServer(t *testing.T) (cfg Config, auditPath string) {
 	check(err)
 	recurringStore, err := recurring.New(database)
 	check(err)
-	returnStore, err := returns.New(database)
+	list, _, err := store.Load()
 	check(err)
+	tasklists := &tasklist.Store{Dir: filepath.Join(dir, "tasklists")}
+	for i := range 30 {
+		check(tasklists.Save(list[1].ID, tasklist.Entry{Title: fmt.Sprintf("Chore %d", i+1)}))
+	}
 	auditPath = filepath.Join(dir, "audit.log")
 	auditLog, err := audit.Open(auditPath)
 	check(err)
@@ -392,14 +395,13 @@ func testServer(t *testing.T) (cfg Config, auditPath string) {
 
 	light := busy.New(nil, func() ([]agenda.Event, int) { return nil, 1 })
 	cfg = Config{
-		TaskPool: tasks.NewPool(), TrelloBaseURL: trello.URL + "/",
 		Busy: light, BusyKeys: light,
 		Agenda:     agenda.NewCache(&staticAgenda{}),
 		Checklists: checklists, Timers: timerStore, Recurring: recurringStore,
-		Tasklists: &tasklist.Store{Dir: filepath.Join(dir, "tasklists")}, Returns: returnStore,
-		Shutdown: NewShutdown(),
-		Backup:   func() (string, error) { return "/backups/one.tar.gz", nil },
-		Users:    store, Audit: auditLog,
+		Tasklists: tasklists,
+		Shutdown:  NewShutdown(),
+		Backup:    func() (string, error) { return "/backups/one.tar.gz", nil },
+		Users:     store, Audit: auditLog,
 		Chat: NewChat(), Activity: NewActivity(), Viewers: NewViewers(),
 		Refresh: time.Hour, AgendaRefresh: time.Hour,
 		HTTPListen: "http://localhost:3280",
@@ -410,17 +412,11 @@ func testServer(t *testing.T) (cfg Config, auditPath string) {
 	cfg.Personal = busy.NewPersonal(func(id int) []agenda.Event { return cfg.UserMeetings(id) })
 	go cfg.Agenda.Run(ctx, time.Hour)
 
-	// The tasks are read before any session looks, so that none shows them
+	// The agenda is read before any session looks, so that none shows it
 	// still loading.
-	list, _, err := store.Load()
-	check(err)
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		c := cfg.tasksFor(&list[1])
-		if c != nil && !c.Snapshot().Fetched.IsZero() && !cfg.Agenda.Snapshot().Fetched.IsZero() {
-			break
-		}
+	for deadline := time.Now().Add(5 * time.Second); cfg.Agenda.Snapshot().Fetched.IsZero(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the tasks or agenda were not read")
+			t.Fatal("the agenda was not read")
 		}
 	}
 	return cfg, auditPath
@@ -494,7 +490,9 @@ func walkScreens(t *testing.T) []string {
 		key(pf1, "Mark a task with X"),
 		key(pf4, "ADD TASK"),
 		key(pf3, "MY TASKS"),
-		step{pf1, []string{"", "X"}, "TASK DETAILS"},
+		step{pf1, []string{"", "X"}, "TASKLIST TASK"},
+		key(pf4, "NOTES"),
+		key(pf3, "TASKLIST TASK"),
 		key(pf3, "MY TASKS"),
 		step{pf5, []string{"", "X"}, "MOVE TASKS"},
 		key(pf3, "MY TASKS"),
@@ -503,7 +501,7 @@ func walkScreens(t *testing.T) []string {
 		key(pf2, "RECURRING"),
 		key(pf3, "MY TASKS"),
 		key(pf9, "Show which list?"),
-		enter("X", "TRELLO LIST "),
+		enter("X", "TASKLIST"),
 		key(pf3, "Show which list?"),
 		key(pf3, "MY TASKS"),
 		key(pf3, dash),
@@ -515,25 +513,21 @@ func walkScreens(t *testing.T) []string {
 		key(pf3, "YOUR SETTINGS"),
 		enter("2", "CONNECT GOOGLE CALENDAR"),
 		key(pf3, "YOUR SETTINGS"),
-		enter("3", "TRELLO LISTS"),
+		enter("3", "PREFERENCES"),
 		key(pf3, "YOUR SETTINGS"),
-		enter("4", "PREFERENCES"),
+		enter("4", "TERMINAL TEST"),
 		key(pf3, "YOUR SETTINGS"),
-		enter("5", "TERMINAL TEST"),
+		enter("5", "PURPLEAIR"),
 		key(pf3, "YOUR SETTINGS"),
-		enter("6", "PURPLEAIR"),
+		enter("6", "TASKLISTS"),
 		key(pf3, "YOUR SETTINGS"),
-		enter("7", "TASKLISTS"),
-		key(pf3, "YOUR SETTINGS"),
-		enter("8", "API KEY"),
+		enter("7", "API KEY"),
 		key(pf5, "Made your API key."),
 		key(pf3, "YOUR SETTINGS"),
 		key(pf3, dash),
 		enter("google", "CONNECT GOOGLE CALENDAR"),
 		key(pf3, dash),
 		enter("password", "CHANGE PASSWORD"),
-		key(pf3, dash),
-		enter("trello", "TRELLO LISTS"),
 		key(pf3, dash),
 
 		// The admin menu.
@@ -552,14 +546,12 @@ func walkScreens(t *testing.T) []string {
 		key(pf3, "ADMIN MENU"),
 		enter("6", "WEB SITE"),
 		key(pf3, "ADMIN MENU"),
-		enter("7", "TRELLO API KEY"),
+		enter("7", "Backed up to one.tar.gz in /backups."),
+		enter("8", "TLS"),
 		key(pf3, "ADMIN MENU"),
-		enter("8", "Backed up to one.tar.gz in /backups."),
-		enter("9", "TLS"),
+		enter("9", "WEB TERMINAL"),
 		key(pf3, "ADMIN MENU"),
-		enter("10", "WEB TERMINAL"),
-		key(pf3, "ADMIN MENU"),
-		enter("11", "AIRNOW API KEY"),
+		enter("10", "AIRNOW API KEY"),
 		key(pf3, "ADMIN MENU"),
 		enter("1", "SHUT DOWN"),
 		key(pf3, "ADMIN MENU"),
@@ -642,8 +634,8 @@ func (c *terminal) mark(title, x string) []string {
 	return nil
 }
 
-// TestHandleTasklists makes a tasklist, and edits a task on it, its notes,
-// and a Trello card's notes, each going back to the screen it came from.
+// TestHandleTasklists renames a tasklist, and edits a task on it and its
+// notes, each going back to the screen it came from.
 func TestHandleTasklists(t *testing.T) {
 	t.Parallel()
 	cfg, _ := testServer(t)
@@ -652,7 +644,7 @@ func TestHandleTasklists(t *testing.T) {
 	c.logIn("demo", "dashdemo", "Command ===>")
 	c.run(
 		enter("settings", "YOUR SETTINGS"),
-		enter("7", "TASKLISTS"),
+		enter("6", "TASKLISTS"),
 		step{go3270.AIDEnter, []string{"X", "home", "", "Errands"}, "Tasklists saved."},
 		key(pf3, "YOUR SETTINGS"),
 		key(pf3, "Command ===>"),
@@ -662,12 +654,11 @@ func TestHandleTasklists(t *testing.T) {
 		t.Fatal(err)
 	}
 	demo := list[1].ID
-	id, err := cfg.Tasklists.Put(demo, tasklist.Entry{List: "Errands", Title: "Buy stamps"})
-	if err != nil {
+	if err := cfg.Tasklists.Save(demo, tasklist.Entry{List: "Errands", Title: "Buy stamps"}); err != nil {
 		t.Fatal(err)
 	}
 
-	// It is after the Trello tasks.
+	// It is the last of the tasks.
 	c.run(key(go3270.AIDPF10, "MY TASKS"), key(go3270.AIDPF8, "Buy stamps"))
 	c.run(step{pf1, c.mark("Buy stamps", "X"), "TASKLIST TASK"})
 	if got := cfg.Activity.List()[0].Screen; got != "Tasklist task" {
@@ -685,26 +676,13 @@ func TestHandleTasklists(t *testing.T) {
 		}
 	}
 	c.run(key(go3270.AIDEnter, "Saved the task."))
-	e, err := cfg.Tasklists.Get(demo, id)
+	_, entries, err := cfg.Tasklists.Load(demo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.Title != "Buy many stamps" || e.Notes != "The round ones" {
+	if e := entries[len(entries)-1]; e.Title != "Buy many stamps" || e.Notes != "The round ones" {
 		t.Errorf("the task was saved as %+v", e)
 	}
-
-	// A card's notes go back to the card.
-	c.run(
-		step{go3270.AIDPF7, c.mark("Buy many stamps", " "), "Reply to Dana"},
-		step{pf1, []string{"", "X"}, "TASK DETAILS"},
-		key(pf4, "NOTES"),
-		step{pf4, []string{"Ask Dana first"}, "PF4"},
-		key(pf4, "Saved the notes."),
-	)
-	if !strings.Contains(c.text(), "TASK DETAILS") || !strings.Contains(c.text(), "Ask Dana first") {
-		t.Errorf("the card's screen does not have its new notes:\n%s", c.text())
-	}
-	c.run(key(pf3, "MY TASKS"))
 }
 
 // TestHandleAccounts checks where each kind of account lands, and that it

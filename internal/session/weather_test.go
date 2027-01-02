@@ -136,7 +136,7 @@ func TestWeatherScreenAQI(t *testing.T) {
 		t.Errorf("AirNow failed: %q", rows[22])
 	}
 	snap.ObservedErr = fmt.Errorf("airnow: %w: Invalid API key", weather.ErrBadKey)
-	if rows := build(); rows[22] != " AirNow refused its API key; an admin can change it (ADMIN, option 11)." {
+	if rows := build(); rows[22] != " AirNow refused its API key; an admin can change it (ADMIN, option 10)." {
 		t.Errorf("AirNow refused: %q", rows[22])
 	}
 	snap.Err = errors.New("refused")
@@ -394,12 +394,12 @@ func TestGatherWeather(t *testing.T) {
 
 	// None until the forecast is read, then the hour under way's.
 	at := start.Add(10 * time.Minute)
-	if v := gather(cfg, at, nil, nil, list[0].ID, nil); v.Weather != nil {
+	if v := gather(cfg, at, nil, list[0].ID, nil); v.Weather != nil {
 		t.Errorf("before reading: %+v", v.Weather)
 	}
 	var v view
 	for deadline := time.Now().Add(5 * time.Second); v.Weather == nil && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		v = gather(cfg, at, nil, nil, list[0].ID, nil)
+		v = gather(cfg, at, nil, list[0].ID, nil)
 	}
 	if v.Weather == nil || v.Weather.Temp != 20.4 || v.Weather.Code != 61 || v.Weather.AQI != 57 || !v.Weather.HasAQI || v.Imperial {
 		t.Errorf("weather %+v, imperial %v", v.Weather, v.Imperial)
@@ -408,13 +408,13 @@ func TestGatherWeather(t *testing.T) {
 	cfg.Weather = weather.NewCache(client, func() string { return "k" })
 	v = view{}
 	for deadline := time.Now().Add(5 * time.Second); v.Weather == nil && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		v = gather(cfg, at, nil, nil, list[0].ID, nil)
+		v = gather(cfg, at, nil, list[0].ID, nil)
 	}
 	if v.Weather == nil || v.Weather.AQI != 77 || !v.Weather.HasAQI || v.Weather.Temp != 20.4 {
 		t.Errorf("measured: %+v", v.Weather)
 	}
 	// Without a weather cache, there is none.
-	if v := gather(Config{Users: store}, at, nil, nil, list[0].ID, nil); v.Weather != nil {
+	if v := gather(Config{Users: store}, at, nil, list[0].ID, nil); v.Weather != nil {
 		t.Errorf("no cache: %+v", v.Weather)
 	}
 }

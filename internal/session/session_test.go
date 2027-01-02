@@ -141,7 +141,7 @@ func TestSimulatedFlag(t *testing.T) {
 	sees := func(u *users.User) string {
 		t.Helper()
 		src, keys := cfg.lightFor(u)
-		v := gather(cfg, now, nil, nil, u.ID, src)
+		v := gather(cfg, now, nil, u.ID, src)
 		v.BusyKeys = keys != nil
 		s, _, _, _ := buildDashboard(24, 80, v, 0, "")
 		banner := "none"

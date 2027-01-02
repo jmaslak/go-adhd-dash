@@ -55,9 +55,6 @@ type User struct {
 	// Google is the user's connected Google calendar; nil for none.
 	Google *GoogleLink `json:"google,omitempty"`
 
-	// Trello is the user's linked Trello account; nil for none.
-	Trello *TrelloLink `json:"trello,omitempty"`
-
 	// PurpleAir is the user's own PurpleAir sensor, whose air quality is
 	// shown as now's; nil for none.
 	PurpleAir *PurpleAir `json:"purpleair,omitempty"`
@@ -119,44 +116,6 @@ const MaxClocks = 10
 type Clock struct {
 	Zone string `json:"zone"`           // an IANA name, such as Asia/Tokyo
 	Name string `json:"name,omitempty"` // what it is called there; "" for its city
-}
-
-// TrelloClient is the Trello API key users link their Trello accounts
-// through.
-type TrelloClient struct {
-	APIKey string `json:"api_key"`
-}
-
-// TrelloLink is a user's token for their Trello account, and the lists
-// whose cards are their tasks.
-type TrelloLink struct {
-	// APIKey is the key the token was granted to; it is no use with any
-	// other.
-	APIKey   string `json:"api_key"`
-	Token    string `json:"token"`
-	Username string `json:"username,omitempty"` // their Trello user name, to show
-
-	Lists []TrelloList `json:"lists"`
-}
-
-// TrelloList is a Trello list a user chose, and the tag its tasks are
-// shown with. The IDs find it; the names are as they were when chosen.
-type TrelloList struct {
-	BoardID string `json:"board_id"`
-	Board   string `json:"board"`
-	ListID  string `json:"list_id"`
-	List    string `json:"list"`
-	Tag     string `json:"tag,omitempty"`
-
-	// Temporary is set for a list whose cards moved to it go back at
-	// midnight.
-	Temporary bool `json:"temporary,omitempty"`
-}
-
-// TrelloLinked reports whether u's Trello account can be read through
-// client: they have a token, granted to its key.
-func (u User) TrelloLinked(client *TrelloClient) bool {
-	return client != nil && u.Trello != nil && u.Trello.Token != "" && u.Trello.APIKey == client.APIKey
 }
 
 // GoogleClient is the OAuth client users connect their calendars through.
@@ -255,9 +214,6 @@ type file struct {
 	// GoogleClient is the OAuth client for Google calendars; nil for none.
 	GoogleClient *GoogleClient `json:"google_client,omitempty"`
 
-	// TrelloClient is the Trello API key for Trello accounts; nil for none.
-	TrelloClient *TrelloClient `json:"trello_client,omitempty"`
-
 	// Site describes the web site, set by an admin; nil until then.
 	Site *Site `json:"site,omitempty"`
 
@@ -342,48 +298,6 @@ func (s *Store) ConnectGoogle(id int, clientID, refreshToken string) error {
 				keep = u.Google.Calendars
 			}
 			u.Google = &GoogleLink{ClientID: clientID, RefreshToken: refreshToken, Calendars: keep}
-			return nil
-		}
-		return ErrNoUser
-	})
-}
-
-// TrelloClient returns the users and the Trello API key, nil if none is
-// set, as one read of the file.
-func (s *Store) TrelloClient() ([]User, *TrelloClient, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, err := s.read()
-	return f.Users, f.TrelloClient, err
-}
-
-// SetTrelloClient sets the Trello API key, or with nil removes it.
-func (s *Store) SetTrelloClient(client *TrelloClient) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	f, err := s.read()
-	if err != nil {
-		return err
-	}
-	f.TrelloClient = client
-	return s.write(f)
-}
-
-// ConnectTrello stores the Trello token granted to apiKey for the user with
-// id, whose Trello user name is username, keeping any lists they chose
-// before.
-func (s *Store) ConnectTrello(id int, apiKey, token, username string) error {
-	return s.Update(func(list *[]User, _ func() int) error {
-		for i := range *list {
-			u := &(*list)[i]
-			if u.ID != id {
-				continue
-			}
-			var keep []TrelloList
-			if u.Trello != nil {
-				keep = u.Trello.Lists
-			}
-			u.Trello = &TrelloLink{APIKey: apiKey, Token: token, Username: username, Lists: keep}
 			return nil
 		}
 		return ErrNoUser

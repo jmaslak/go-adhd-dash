@@ -6,7 +6,6 @@ package web
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -22,34 +21,30 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/audit"
 	"github.com/jmaslak/go-adhd-dash/internal/google"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 )
 
-// The sign-in and connect pages, under /google, for a Google calendar, and
-// /trello, for a Trello account. Under each:
+// The sign-in and connect pages, under /google, for a Google calendar:
 //
 //   - GET "": the sign-in form, or once signed in, the page for connecting;
 //   - POST /login: signs in, with the user name and password used on the
 //     terminal;
-//   - GET /start: sends the browser to Google or Trello to allow access;
-//   - GET /callback: where it comes back. From Google, it brings a code,
-//     traded for the user's refresh token. From Trello, it brings the
-//     token in the address's fragment, which only the browser sees: the
-//     page has a script post it to /trello/token. Either brings back the
-//     state the session began with, so that a page elsewhere cannot send
-//     the browser here with an authorization of its own;
-//   - POST /trello/token: takes the Trello token, with that state;
+//   - GET /start: sends the browser to Google to allow access;
+//   - GET /callback: where it comes back, bringing a code, traded for the
+//     user's refresh token, and the state the session began with, so that a
+//     page elsewhere cannot send the browser here with an authorization of
+//     its own;
 //   - POST /logout: signs out.
 //
 // A sign-in lasts sessionLife, in memory only, kept by a cookie that only
-// this site's /google and /trello pages get. Forms are posted only from the
-// site itself (see sameOrigin), and those posted once signed in carry the
-// session's own token too.
+// this site's /google pages get. Forms are posted only from the site itself
+// (see sameOrigin), and those posted once signed in carry the session's own
+// token too.
 const (
 	cookieName  = "exec3270_session"
+	connectPath = "/google" // where the pages are, under the site's address
 	sessionLife = 30 * time.Minute
-	authLife    = 10 * time.Minute // for coming back from Google or Trello
+	authLife    = 10 * time.Minute // for coming back from Google
 
 	// After maxFailures failed sign-ins as one name within failureWindow,
 	// that name cannot sign in here until the oldest is that old.
@@ -70,72 +65,31 @@ type session struct {
 	auth        *google.Authorization
 	authClient  string // the client it was begun with
 	authExpires time.Time
-
-	// trelloKey is the API key a Trello authorization was begun with,
-	// until trelloExpires, or until its token comes back. trelloState is
-	// the random value Trello is asked to bring back in the callback's
-	// address, which only this session knows: Trello's authorization has
-	// no state of its own, and without one a page elsewhere could send a
-	// signed-in browser to the callback with a token for its own account.
-	trelloKey     string
-	trelloState   string
-	trelloExpires time.Time
 }
 
-// service is Google or Trello, as the sign-in and connect pages name it.
-type service struct {
-	path         string // under the site's address: "google" or "trello"
-	title        string // the pages' heading
-	provider     string // whose password is not this site's
-	providerHost string // where the provider asks for it
-	why          string // what connecting does, after signing in
-}
-
-var (
-	googleService = service{"google", "Connect your Google calendar", "Google", "accounts.google.com",
-		"Then you can connect your Google calendar, so that your meetings show on your dashboard."}
-	trelloService = service{"trello", "Link your Trello account", "Trello", "trello.com",
-		"Then you can link your Trello account, so that the tasks on the Trello lists you choose show on your dashboard."}
-)
-
-// services are the paths under which there are sign-in pages, which the
-// cookie is for.
-var services = []service{googleService, trelloService}
-
-// serveConnect serves the pages under /google or /trello, as svc says;
-// path is the request's, with no trailing slash.
-func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, path string, svc service) {
+// serveConnect serves the pages under /google; path is the request's, with
+// no trailing slash.
+func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, path string) {
 	site := s.site()
-	p := pageFor(site, svc.title)
-	p.Here = p.Home + svc.path
-	p.Canonical = p.Here
-	p.Title, p.Provider, p.ProviderHost, p.Why = svc.title, svc.provider, svc.providerHost, svc.why
+	p := pageFor(site, "Connect your Google calendar")
+	p.Canonical = p.Google
 	_, gClient, err := s.Users.GoogleClient()
-	if err != nil {
-		log.Printf("web: reading the users: %v", err)
-	}
-	_, tClient, err := s.Users.TrelloClient()
 	if err != nil {
 		log.Printf("web: reading the users: %v", err)
 	}
 	switch {
 	case site == nil || site.BaseURL == "":
 		p.Problem = "This site's public address has not been set yet. An administrator sets it on the terminal's admin menu."
-	case svc == googleService && gClient == nil:
+	case gClient == nil:
 		p.Problem = "No Google client has been set up yet. An administrator sets one on the terminal's admin menu."
-	case svc == trelloService && tClient == nil:
-		p.Problem = "No Trello API key has been set up yet. An administrator sets one on the terminal's admin menu."
 	}
 
 	method := r.Method
 	if method == http.MethodHead {
 		method = http.MethodGet
 	}
-	route := strings.TrimPrefix(path, "/"+svc.path)
+	route := strings.TrimPrefix(path, connectPath)
 	allowed := map[string]string{"": http.MethodGet, "/login": http.MethodPost, "/start": http.MethodGet, "/callback": http.MethodGet, "/logout": http.MethodPost}
-	if svc == trelloService {
-		allowed["/token"] = http.MethodPost
-	}
 	want, ok := allowed[route]
 	switch {
 	case !ok:
@@ -164,7 +118,7 @@ func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, path strin
 	}
 	switch route {
 	case "":
-		s.renderConnect(w, r, p, svc, sess, "", false)
+		s.renderConnect(w, r, p, sess, "", false)
 	case "/login":
 		s.login(w, r, p, site)
 	case "/logout":
@@ -175,27 +129,12 @@ func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, path strin
 			s.record(audit.Logout, r, sess.name)
 			log.Printf("web: %s signed out", sess.name)
 		}
-		for _, path := range cookiePaths(p.Home) {
-			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: path, MaxAge: -1, HttpOnly: true, Secure: secure(p.Home), SameSite: http.SameSiteLaxMode})
-		}
-		http.Redirect(w, r, p.Here, http.StatusSeeOther)
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: cookiePath(p.Home), MaxAge: -1, HttpOnly: true, Secure: secure(p.Home), SameSite: http.SameSiteLaxMode})
+		http.Redirect(w, r, p.Google, http.StatusSeeOther)
 	case "/start":
-		if svc == trelloService {
-			state, err := randomToken()
-			if err != nil {
-				s.renderConnect(w, r, p, svc, sess, "Could not begin: "+err.Error(), true)
-				return
-			}
-			s.mu.Lock()
-			sess.trelloKey, sess.trelloState, sess.trelloExpires = tClient.APIKey, state, s.now().Add(authLife)
-			s.mu.Unlock()
-			returnURL := p.Here + "/callback?" + url.Values{"state": {state}}.Encode()
-			http.Redirect(w, r, tasks.AuthorizeURL(tClient.APIKey, AppName, returnURL), http.StatusFound)
-			return
-		}
-		auth, err := google.Begin(google.Client{ID: gClient.ClientID, Secret: gClient.ClientSecret}, p.Home+"google/callback")
+		auth, err := google.Begin(google.Client{ID: gClient.ClientID, Secret: gClient.ClientSecret}, p.Google+"/callback")
 		if err != nil {
-			s.renderConnect(w, r, p, svc, sess, "Could not begin: "+err.Error(), true)
+			s.renderConnect(w, r, p, sess, "Could not begin: "+err.Error(), true)
 			return
 		}
 		s.mu.Lock()
@@ -203,20 +142,7 @@ func (s *Server) serveConnect(w http.ResponseWriter, r *http.Request, path strin
 		s.mu.Unlock()
 		http.Redirect(w, r, auth.URL, http.StatusFound)
 	case "/callback":
-		if svc == trelloService {
-			state := r.URL.Query().Get("state")
-			if !s.trelloBegun(sess, state) {
-				s.renderConnect(w, r, p, svc, sess, "That was not from a link begun here, or it took too long. Link again.", true)
-				return
-			}
-			w.Header().Set("Content-Security-Policy", csp(true)+"; script-src '"+trelloScriptHash+"'")
-			p.Name, p.CSRF, p.State = sess.name, sess.csrf, state
-			render(w, r, trelloCallbackPage, p, http.StatusOK)
-			return
-		}
 		s.callback(w, r, p, sess, gClient)
-	case "/token":
-		s.trelloToken(w, r, p, sess, tClient)
 	}
 }
 
@@ -310,13 +236,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, p page, site *use
 	}
 	s.record(audit.Login, r, u.Name)
 	log.Printf("web: %s signed in", u.Name)
-	for _, path := range cookiePaths(site.BaseURL) {
-		http.SetCookie(w, &http.Cookie{
-			Name: cookieName, Value: token, Path: path, MaxAge: int(sessionLife / time.Second),
-			HttpOnly: true, Secure: secure(site.BaseURL), SameSite: http.SameSiteLaxMode,
-		})
-	}
-	http.Redirect(w, r, p.Here, http.StatusSeeOther)
+	http.SetCookie(w, &http.Cookie{
+		Name: cookieName, Value: token, Path: cookiePath(site.BaseURL), MaxAge: int(sessionLife / time.Second),
+		HttpOnly: true, Secure: secure(site.BaseURL), SameSite: http.SameSiteLaxMode,
+	})
+	http.Redirect(w, r, p.Google, http.StatusSeeOther)
 }
 
 // callback takes the browser back from Google: the code it brings, if it
@@ -330,16 +254,16 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request, p page, sess *
 	s.mu.Unlock()
 	switch {
 	case auth == nil || subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(auth.State)) != 1 || !s.now().Before(expires):
-		s.renderConnect(w, r, p, googleService, sess, "That was not from a connection begun here, or it took too long. Connect again.", true)
+		s.renderConnect(w, r, p, sess, "That was not from a connection begun here, or it took too long. Connect again.", true)
 		return
 	case q.Get("error") != "":
-		s.renderConnect(w, r, p, googleService, sess, "Google did not grant access ("+q.Get("error")+").", true)
+		s.renderConnect(w, r, p, sess, "Google did not grant access ("+q.Get("error")+").", true)
 		return
 	case q.Get("code") == "":
-		s.renderConnect(w, r, p, googleService, sess, "Google sent no authorization code. Connect again.", true)
+		s.renderConnect(w, r, p, sess, "Google sent no authorization code. Connect again.", true)
 		return
 	case authClient != client.ClientID:
-		s.renderConnect(w, r, p, googleService, sess, "The Google client changed meanwhile. Connect again.", true)
+		s.renderConnect(w, r, p, sess, "The Google client changed meanwhile. Connect again.", true)
 		return
 	}
 
@@ -348,102 +272,34 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request, p page, sess *
 	cancel()
 	if err != nil {
 		log.Printf("web: %s: trading Google's code: %v", sess.name, err)
-		s.renderConnect(w, r, p, googleService, sess, "Google refused the authorization ("+err.Error()+"). Connect again.", true)
+		s.renderConnect(w, r, p, sess, "Google refused the authorization ("+err.Error()+"). Connect again.", true)
 		return
 	}
 	if err := s.Users.ConnectGoogle(sess.userID, client.ClientID, token); err != nil {
 		log.Printf("web: %s: saving the Google authorization: %v", sess.name, err)
-		s.renderConnect(w, r, p, googleService, sess, "Could not save the authorization: "+err.Error(), true)
+		s.renderConnect(w, r, p, sess, "Could not save the authorization: "+err.Error(), true)
 		return
 	}
 	log.Printf("web: %s connected a Google calendar", sess.name)
-	s.renderConnect(w, r, p, googleService, sess, "Connected. Now go back to your terminal to choose which calendars to show.", false)
+	s.renderConnect(w, r, p, sess, "Connected. Now go back to your terminal to choose which calendars to show.", false)
 }
 
-// trelloBegun reports whether sess began a Trello authorization not long
-// ago, which state, brought back from Trello, is the state of.
-func (s *Server) trelloBegun(sess *session, state string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return sess.trelloKey != "" && sess.trelloState != "" && s.now().Before(sess.trelloExpires) &&
-		subtle.ConstantTimeCompare([]byte(state), []byte(sess.trelloState)) == 1
-}
-
-// trelloToken takes the Trello token the callback page posted, if this
-// browser's session began a Trello authorization, with the key still set,
-// not long ago, and the page carries that authorization's state; it is
-// checked with Trello, and becomes the user's.
-func (s *Server) trelloToken(w http.ResponseWriter, r *http.Request, p page, sess *session, client *users.TrelloClient) {
-	token := strings.TrimSpace(r.PostFormValue("token"))
-	begun := s.trelloBegun(sess, r.PostFormValue("state"))
-	s.mu.Lock()
-	key := sess.trelloKey
-	sess.trelloKey, sess.trelloState = "", "" // good for one try
-	s.mu.Unlock()
-	switch {
-	case !s.csrfOK(r, sess):
-		s.renderConnect(w, r, p, trelloService, sess, "That did not come from this page. Link again.", true)
-		return
-	case !begun:
-		s.renderConnect(w, r, p, trelloService, sess, "That was not from a link begun here, or it took too long. Link again.", true)
-		return
-	case key != client.APIKey:
-		s.renderConnect(w, r, p, trelloService, sess, "The Trello API key changed meanwhile. Link again.", true)
-		return
-	case token == "" || len(token) > 200 || strings.ContainsFunc(token, func(c rune) bool {
-		return (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z')
-	}):
-		s.renderConnect(w, r, p, trelloService, sess, "Trello sent no usable token. Link again.", true)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), googleWait)
-	username, err := tasks.Member(ctx, tasks.Config{APIKey: key, Token: token, BaseURL: s.TrelloBaseURL})
-	cancel()
-	if err != nil {
-		log.Printf("web: %s: checking the Trello token: %v", sess.name, err)
-		s.renderConnect(w, r, p, trelloService, sess, "Trello did not accept the token ("+err.Error()+"). Link again.", true)
-		return
-	}
-	if err := s.Users.ConnectTrello(sess.userID, key, token, username); err != nil {
-		log.Printf("web: %s: saving the Trello token: %v", sess.name, err)
-		s.renderConnect(w, r, p, trelloService, sess, "Could not save the token: "+err.Error(), true)
-		return
-	}
-	log.Printf("web: %s linked the Trello account %s", sess.name, username)
-	s.renderConnect(w, r, p, trelloService, sess, "Linked. Now go back to your terminal to choose which lists to show.", false)
-}
-
-// renderConnect shows the page for connecting sess's user's Google calendar
-// or Trello account, as svc says.
-func (s *Server) renderConnect(w http.ResponseWriter, r *http.Request, p page, svc service, sess *session, message string, isError bool) {
+// renderConnect shows the page for connecting sess's user's Google
+// calendar.
+func (s *Server) renderConnect(w http.ResponseWriter, r *http.Request, p page, sess *session, message string, isError bool) {
 	list, gClient, err := s.Users.GoogleClient()
 	if err != nil {
 		log.Printf("web: reading the users: %v", err)
 	}
-	_, tClient, err := s.Users.TrelloClient()
-	if err != nil {
-		log.Printf("web: reading the users: %v", err)
-	}
 	if i := slices.IndexFunc(list, func(u users.User) bool { return u.ID == sess.userID }); i >= 0 {
-		u := list[i]
-		p.Connected = u.Connected(gClient)
-		if svc == trelloService {
-			p.Connected = u.TrelloLinked(tClient)
-			if p.Connected {
-				p.Account = u.Trello.Username
-			}
-		}
+		p.Connected = list[i].Connected(gClient)
 	}
 	p.Name, p.CSRF, p.Message, p.IsError = sess.name, sess.csrf, message, isError
 	status := http.StatusOK
 	if isError {
 		status = http.StatusBadRequest
 	}
-	tmpl := connectPage
-	if svc == trelloService {
-		tmpl = trelloConnectPage
-	}
-	render(w, r, tmpl, p, status)
+	render(w, r, connectPage, p, status)
 }
 
 // lookup returns the session the request's cookie names, and its token, or
@@ -522,18 +378,14 @@ func sameOrigin(r *http.Request, home string) bool {
 	return err == nil && strings.EqualFold(ref.Scheme+"://"+ref.Host, want)
 }
 
-// cookiePaths are the paths of the sign-in pages under home, which only
-// they get the cookie for.
-func cookiePaths(home string) []string {
+// cookiePath is the path of the sign-in pages under home, which only they get
+// the cookie for.
+func cookiePath(home string) string {
 	base := ""
 	if u, err := url.Parse(home); err == nil {
 		base = strings.TrimSuffix(u.Path, "/")
 	}
-	var out []string
-	for _, svc := range services {
-		out = append(out, base+"/"+svc.path)
-	}
-	return out
+	return base + connectPath
 }
 
 // secure reports whether home is reached over HTTPS, so that the cookie is
@@ -557,16 +409,17 @@ var signInPage = mustPage(`
 <p>{{.Problem}}</p>
 {{else}}
 <p>Sign in with the user name and password you use on the {{.AppName}}
-terminal. {{.Why}}</p>
-<div class="notice" role="note"><p><strong>This is not your {{.Provider}} password.</strong>
+terminal. Then you can connect your Google calendar, so that your meetings
+show on your dashboard.</p>
+<div class="notice" role="note"><p><strong>This is not your Google password.</strong>
 Use your {{.AppName}} user name and password here, the ones you use on the
-terminal. Never type your {{.Provider}} password on this page: {{.Provider}} asks for it
-only on its own sign-in page, at <code>{{.ProviderHost}}</code>, after you
+terminal. Never type your Google password on this page: Google asks for it
+only on its own sign-in page, at <code>accounts.google.com</code>, after you
 choose to connect.</p></div>
 {{if .Message}}<p class="{{if .IsError}}error{{else}}ok{{end}}">{{.Message}}</p>{{end}}
-<form method="post" action="{{.Here}}/login">
+<form method="post" action="{{.Google}}/login">
 <p><label>{{.AppName}} user name<br><input name="name" maxlength="{{maxName}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label></p>
-<p><label>{{.AppName}} password (not your {{.Provider}} password)<br><input name="password" type="password" autocomplete="current-password" required></label></p>
+<p><label>{{.AppName}} password (not your Google password)<br><input name="password" type="password" autocomplete="current-password" required></label></p>
 <p><button type="submit">Sign in</button></p>
 </form>
 <p class="meta">Signing in sets one cookie, which keeps you signed in on these
@@ -584,66 +437,14 @@ your dashboard, type <code>SETTINGS</code> on the terminal's command line and
 choose option 2 (or, if the terminal is showing the steps for connecting,
 press Enter there).</p>
 <p><a class="button" href="{{.Terminal}}">Go to the terminal</a></p>
-<p><a href="{{.Here}}/start">Connect again</a></p>
+<p><a href="{{.Google}}/start">Connect again</a></p>
 {{else}}
 <p>{{.AppName}} asks Google for read-only access to your calendars, to list
 them for you to choose from and to show the events of those you choose. It
 never changes a calendar. See the <a href="{{.Privacy}}">privacy policy</a>.</p>
-<p><a class="button" href="{{.Here}}/start">Connect your Google calendar</a></p>
+<p><a class="button" href="{{.Google}}/start">Connect your Google calendar</a></p>
 <p>Then, on the terminal, type <code>SETTINGS</code> and choose option 2 (or
 press Enter on the screen it shows) to choose which calendars to show.</p>
 {{end}}
-<form method="post" action="{{.Here}}/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><p><button type="submit" class="link">Sign out</button></p></form>
-`)
-
-var trelloConnectPage = mustPage(`
-<h1>Link your Trello account</h1>
-<p>Signed in as <strong>{{.Name}}</strong>.</p>
-{{if .Message}}<p class="{{if .IsError}}error{{else}}ok{{end}}">{{.Message}}</p>{{end}}
-{{if .Connected}}
-<p>Your Trello account{{if .Account}}, <strong>{{.Account}}</strong>,{{end}} is linked.
-To choose which of its lists show on your dashboard, type <code>SETTINGS</code>
-on the terminal's command line and choose option 3 (or, if the terminal is
-showing the steps for linking, press Enter there).</p>
-<p><a class="button" href="{{.Terminal}}">Go to the terminal</a></p>
-<p><a href="{{.Here}}/start">Link again</a></p>
-{{else}}
-<p>{{.AppName}} asks Trello for access to your boards: to list them and their
-lists for you to choose from, to show the cards on the lists you choose as your
-tasks, and to add cards and archive them when you add or finish a task on the
-terminal. See the <a href="{{.Privacy}}">privacy policy</a>.</p>
-<p><a class="button" href="{{.Here}}/start">Link your Trello account</a></p>
-<p>Then, on the terminal, type <code>SETTINGS</code> and choose option 3 (or
-press Enter on the screen it shows) to choose which lists to show.</p>
-{{end}}
-<form method="post" action="{{.Here}}/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><p><button type="submit" class="link">Sign out</button></p></form>
-`)
-
-// trelloScript, on the page Trello sends the browser back to, posts the
-// token in the address's fragment, which the server never sees, and takes
-// it out of the address. It is the only script on the site; the page's
-// Content Security Policy allows it alone, by its hash.
-const trelloScript = `var m=/[#&]token=([^&]+)/.exec(location.hash);` +
-	`if(m){var f=document.getElementById("got");f.elements.token.value=decodeURIComponent(m[1]);` +
-	`history.replaceState(null,"",location.pathname);f.submit();}` +
-	`else{document.getElementById("none").hidden=false;}`
-
-// trelloScriptHash is trelloScript's hash, as a CSP source.
-var trelloScriptHash = func() string {
-	sum := sha256.Sum256([]byte(trelloScript))
-	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
-}()
-
-var trelloCallbackPage = mustPage(`
-<h1>Link your Trello account</h1>
-<p>Signed in as <strong>{{.Name}}</strong>. Finishing linking your Trello account…</p>
-<form id="got" method="post" action="{{.Here}}/token"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="state" value="{{.State}}"><input type="hidden" name="token"></form>
-<p id="none" class="error" hidden>Trello did not send a token back here.
-<a href="{{.Here}}/start">Link again</a>.</p>
-<noscript><p>This page needs its one short script to pass Trello's token on. Without it,
-copy the token from the address bar (the part after <code>#token=</code>), and paste it here:</p></noscript>
-<form method="post" action="{{.Here}}/token"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="state" value="{{.State}}">
-<p><label>Trello token<br><input name="token" autocomplete="off" spellcheck="false"></label></p>
-<p><button type="submit">Link</button></p></form>
-<script>` + trelloScript + `</script>
+<form method="post" action="{{.Google}}/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><p><button type="submit" class="link">Sign out</button></p></form>
 `)

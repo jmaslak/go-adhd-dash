@@ -11,7 +11,6 @@ package web
 
 import (
 	"bytes"
-	"context"
 	"html/template"
 	"log"
 	"net/http"
@@ -34,7 +33,7 @@ const AppName = "exec-3270"
 const TerminalPath = "3270/"
 
 // Updated is when the privacy policy and terms last changed.
-const Updated = "December 27, 2026"
+const Updated = "January 1, 2027"
 
 // Server serves the site. The settings, the Google client and the users are
 // read from Users at each request, so that a change an admin makes shows at
@@ -42,19 +41,15 @@ const Updated = "December 27, 2026"
 type Server struct {
 	Users *users.Store
 
-	// Tasks is a user's current tasks, or with all, every one, for the API to give as JSON (see
-	// serveAPI); nil for no API.
-	Tasks func(ctx context.Context, u users.User, all bool) any
+	// Tasks is a user's current tasks, or with all, every one, for the API
+	// to give as JSON (see serveAPI); nil for no API.
+	Tasks func(u users.User, all bool) any
 
 	// Audit records sign-ins and sign-outs; nil for none.
 	Audit *audit.Log
 
 	// Now gives the time; nil for time.Now. Tests replace it.
 	Now func() time.Time
-
-	// TrelloBaseURL is the Trello API's address; "" for Trello's own.
-	// Tests replace it.
-	TrelloBaseURL string
 
 	mu       sync.Mutex
 	sessions map[string]*session    // by token
@@ -75,20 +70,13 @@ type page struct {
 
 	// For the sign-in and connect pages.
 	Google    string // the Google sign-in page's address
-	Trello    string // the Trello one's
 	Terminal  string // the browser terminal's address (see TerminalPath)
 	Problem   string // why connecting cannot be done here yet
 	Message   string // what the last step said
 	IsError   bool
 	Name      string // who is signed in, "" for no one
-	Connected bool   // their Google calendar, or Trello account, is connected
-	Account   string // the Trello account linked
+	Connected bool   // their Google calendar is connected
 	CSRF      string
-	State     string // the Trello authorization's, on the page it comes back to
-
-	// The sign-in and connect pages' own: where they are, and whose
-	// account they connect.
-	Here, Provider, ProviderHost, Why string
 }
 
 // csp is the pages' Content Security Policy: nothing but their own inline
@@ -134,8 +122,8 @@ func render(w http.ResponseWriter, r *http.Request, tmpl *template.Template, p p
 
 // ServeHTTP serves the home page at /, the privacy policy at /privacy and
 // the terms at /terms, and users' tasks under /api (see serveAPI), to GET
-// and HEAD only, and the sign-in and connect pages under /google and
-// /trello (see serveConnect).
+// and HEAD only, and the sign-in and connect pages under /google (see
+// serveConnect).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Content-Security-Policy", csp(false))
@@ -143,18 +131,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Frame-Options", "DENY")
 	path := strings.TrimSuffix(r.URL.Path, "/")
-	for _, svc := range services {
-		if path == "/"+svc.path || strings.HasPrefix(path, "/"+svc.path+"/") {
-			header.Set("Content-Security-Policy", csp(true))
-			header.Set("Cache-Control", "no-store")
-			// Not no-referrer: under it, browsers send a form posted here
-			// with Origin: null and no Referer, and sameOrigin refuses
-			// it. Under same-origin they send both to this site alone,
-			// never to Google or Trello.
-			header.Set("Referrer-Policy", "same-origin")
-			s.serveConnect(w, r, path, svc)
-			return
-		}
+	if path == connectPath || strings.HasPrefix(path, connectPath+"/") {
+		header.Set("Content-Security-Policy", csp(true))
+		header.Set("Cache-Control", "no-store")
+		// Not no-referrer: under it, browsers send a form posted here with
+		// Origin: null and no Referer, and sameOrigin refuses it. Under
+		// same-origin they send both to this site alone, never to Google.
+		header.Set("Referrer-Policy", "same-origin")
+		s.serveConnect(w, r, path)
+		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		header.Set("Allow", "GET, HEAD")
@@ -209,7 +194,7 @@ func pageFor(site *users.Site, title string) page {
 		}
 		p.Contact = site.Contact
 	}
-	p.Privacy, p.Terms, p.Google, p.Trello, p.Terminal = p.Home+"privacy", p.Home+"terms", p.Home+"google", p.Home+"trello", p.Home+TerminalPath
+	p.Privacy, p.Terms, p.Google, p.Terminal = p.Home+"privacy", p.Home+"terms", p.Home+"google", p.Home+TerminalPath
 	return p
 }
 
@@ -307,7 +292,7 @@ TN3270 (mainframe-style) terminal. Each user signs in with an account their
 administrators give them, and sees on one screen:</p>
 <ul>
 <li>their upcoming meetings, from the Google calendars they choose to connect, read only;</li>
-<li>their open tasks, from the Trello lists they choose to link, and their own checklists;</li>
+<li>their open tasks, from the lists they keep here, and their own checklists;</li>
 <li>whether the organization's busy indicator shows that someone is in a meeting.</li>
 </ul>
 <p>It also has a calendar of the month, a calculator, and a chat shared by
@@ -321,16 +306,6 @@ disconnect at any time, which deletes the authorization and asks Google to
 withdraw it.</p>
 <p>Users connect their calendar on <a href="{{.Google}}">this site's sign-in
 page</a>, with the user name and password they use on the terminal.</p>
-<h2>Trello</h2>
-<p>Linking a Trello account is optional. A user who links one gives
-{{.AppName}} access to their Trello boards, so that it can list their boards'
-lists for the user to choose from, show the cards on the lists chosen as
-their tasks (and on any other list the user asks to view), and add, rename,
-reorder, move or archive a card when the user asks to on the terminal. It changes nothing else, and keeps
-no copy of any card.
-The user can unlink at any time, which deletes the token and asks Trello to
-withdraw it. Users link their account on <a href="{{.Trello}}">this site's
-Trello page</a>.</p>
 <p>How {{.AppName}} handles personal information is set out in its
 <a href="{{.Privacy}}">privacy policy</a>; using it is subject to its
 <a href="{{.Terms}}">terms of service</a>.</p>
@@ -355,9 +330,8 @@ checked off.</li>
 <li><strong>Your Google Calendar connection, if you make one.</strong> The
 authorization Google issues (a refresh token), the calendars you chose, their
 names, and the short names you gave them. See below.</li>
-<li><strong>Your Trello link, if you make one.</strong> The token Trello
-issues, your Trello user name, the lists you chose, their boards' and their
-names, and the tags you gave them. See below.</li>
+<li><strong>Your tasks.</strong> Their titles, notes and due dates, the lists
+they are on, and when those that recur come due.</li>
 <li><strong>Your API key, if you make one.</strong> A one-way hash of it; the
 key itself is not stored. See below.</li>
 <li><strong>Chat messages.</strong> Each message, with your user name and the
@@ -410,33 +384,10 @@ Google is asked to withdraw the authorization. You can also withdraw it
 yourself on your Google Account's
 <a href="https://myaccount.google.com/permissions">third-party access page</a>.</p>
 
-<h2>Trello data</h2>
-<p>If you link a Trello account, {{.AppName}} asks Trello for a token to read
-and write your boards, which does not expire until you unlink or withdraw it.
-It uses the token only to list your boards and their lists, so that you can
-choose which to show; to read the cards on the lists you chose, to show them
-to you as your tasks, and on any other list you ask to view, to show them to
-you; to read a card's notes, checklists and comments when you ask to see
-them, to show them to you; and, when you add, change, move or finish a task on the terminal, to
-add that card, to rename it, change its notes or change its place on its list, to
-move it to the list you pick (on any of your boards), to archive it when you
-move it to a tasklist here, or to mark it done and archive it. Cards moved to a
-temporary list are moved back at midnight. Cards are held in memory
-while you are using the service, refreshed every quarter of an hour. They are
-not written to disk, except the title, due date and notes of a card you move to a
-tasklist here, and, while you have a temporary Trello list, which list each
-card is on, to know where to move it back to. They are never shown to other users, and never used for anything
-else, unless you make an API key (see below).</p>
-<p>You can unlink your Trello account at any time on the
-<code>settings</code> screen on the dashboard: your token and choices are
-deleted, and Trello is asked to withdraw the token. You can also withdraw it
-yourself in your Trello account's settings, under applications.</p>
-
 <h2>Your API key</h2>
 <p>You can make an API key, on the <code>settings</code> screen, to let
 another program, such as an AI assistant, read your tasks: their
-titles, the lists they are on, and when they are due, including those from
-Trello. It cannot read your calendar, your checklists or anything else, nor
+titles, the lists they are on, and when they are due. It cannot read your calendar, your checklists or anything else, nor
 change anything. {{.AppName}} gives your tasks to anyone who has the address
 with your key in it, so give it only to those you trust with them; what they
 do with your tasks is up to them and their own policies. You can replace or
@@ -449,34 +400,31 @@ by everyone signed in. {{.Organization}}'s administrators of this service can
 see the accounts, the records of use and the sessions connected (but not your calendar), and those who run the
 server can read the files it keeps. Google user data is not shared with,
 transferred to, or disclosed to any third party. Nothing else is shared with
-anyone, except Trello, to read the lists you connect and to add, change,
-move and archive the cards you ask to, and where the law requires it.</p>
+anyone, except where the law requires it.</p>
 
 <h2>How it is kept</h2>
-<p>Accounts, Google authorizations, Trello tokens and checklists are kept in
-files on the server; the file with accounts, authorizations and tokens is
+<p>Accounts, Google authorizations, tasks and checklists are kept in
+files on the server; the file with accounts and authorizations is
 readable only by the account the service runs as. The terminal connection itself is not encrypted
 by {{.AppName}}: it should be reached only via encrypted connections.
-These web pages run no scripts, but for one line on the page Trello returns
-you to, which passes Trello's token on to the server. Signing in on them, to
-connect your calendar or link Trello, sets one cookie, which keeps you signed in on the sign-in pages for
+These web pages run no scripts. Signing in on them, to
+connect your calendar, sets one cookie, which keeps you signed in on the sign-in pages for
 {{sessionMinutes}} minutes, or until you sign out; no other page sets one, and
 it is not used for anything else. The web server in front of them may keep
 ordinary access logs.</p>
 
 <h2>How long it is kept</h2>
 <ul>
-<li>Your account, checklists, Google connection, Trello link and API key: until
-your account is deleted. Deleting it deletes your checklists, your Google
-connection and your Trello link, and asks Google and Trello to withdraw the
-authorization and token.</li>
+<li>Your account, tasks, checklists, Google connection and API key: until
+your account is deleted. Deleting it deletes your tasks, your checklists and
+your Google connection, and asks Google to withdraw the authorization.</li>
 <li>Chat messages: until cleared, or the server restarts.</li>
 <li>Records of use: as long as {{.Organization}} keeps the server's logs.</li>
 </ul>
 
 <h2>Your choices</h2>
-<p>You can change or delete your checklists, connect or disconnect your
-Google calendar, and link or unlink your Trello account, at any time. To see what is kept about you, correct it, or
+<p>You can change or delete your tasks and checklists, and connect or
+disconnect your Google calendar, at any time. To see what is kept about you, correct it, or
 have your account deleted, ask {{template "contact" .}}.</p>
 
 <h2>Children</h2>
@@ -525,12 +473,6 @@ says what is kept and for how long.</p>
 calendars, read only, as the privacy policy describes, and your use of Google's
 services remains subject to Google's own terms. You can disconnect at any
 time.</p>
-
-<h2>Trello</h2>
-<p>Linking a Trello account is optional. If you do, {{.AppName}} reads the
-Trello lists you choose, and adds, renames, reorders, moves and archives
-cards when you ask it to, as the privacy policy describes; your use of Trello remains subject to
-Trello's own terms. You can unlink at any time.</p>
 
 <h2>Your content</h2>
 <p>Your checklists and chat messages are yours to keep up to date; you are

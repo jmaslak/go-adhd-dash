@@ -18,7 +18,7 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/weather"
 )
 
-// The preferences screen (option 4 on the settings screen): a user's
+// The preferences screen (option 3 on the settings screen): a user's
 // general preferences, one per row, each a field with what it
 // does beside it: a Y or N, a place, F or C, or the name of a time zone;
 // then the calendar screen's clocks, a time zone and a name on each row.

@@ -34,7 +34,6 @@ type options struct {
 	maxConnsPerIP     int
 	loginTimeout      time.Duration
 	auditFile         string
-	trelloURL         string
 	agendaRefresh     time.Duration
 	httpPort          int
 	backupDir         string
@@ -73,7 +72,6 @@ func parseOptions(fs *flag.FlagSet, args []string) (options, error) {
 	fs.IntVar(&o.maxConnsPerIP, "max-connections-per-ip", 16, "most connections open at once from one address, an IPv6 one by its /64 (0: no limit)")
 	fs.DurationVar(&o.loginTimeout, "login-timeout", 60*time.Second, "how long the login screen waits for a login")
 	fs.StringVar(&o.auditFile, "audit-log", defaultAuditPath(), "file logins, logouts and disconnections are logged to (empty: none)")
-	fs.StringVar(&o.trelloURL, "trello-url", "", "the Trello API's address, for a stand-in such as fake-trello (empty: Trello's own)")
 	fs.DurationVar(&o.agendaRefresh, "agenda-refresh", 5*time.Minute, "how often a calendar is read")
 	fs.IntVar(&o.httpPort, "http-port", 3280, "TCP port the web pages (home, privacy policy, terms) are served on over HTTP, on -host (0: none)")
 	fs.StringVar(&o.backupDir, "backup-dir", backup.DefaultDir(), "directory -backup writes to, and -restore looks in for a file named without a directory")

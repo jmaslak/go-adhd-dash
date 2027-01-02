@@ -3,7 +3,7 @@
 
 // Command adhd-dash serves a dashboard to TN3270 (mainframe) terminal
 // clients, each user's: the busy light's state, their calendar's next 24
-// hours, and their open tasks from Trello. It also drives the busy light,
+// hours, and their open tasks. It also drives the busy light,
 // Luxafor flags lit by the meetings of the users who control it.
 package main
 
@@ -30,7 +30,6 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/luxafor"
 	"github.com/jmaslak/go-adhd-dash/internal/session"
 	"github.com/jmaslak/go-adhd-dash/internal/streamdeck"
-	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 	"github.com/jmaslak/go-adhd-dash/internal/tcpconn"
 	"github.com/jmaslak/go-adhd-dash/internal/users"
 	"github.com/jmaslak/go-adhd-dash/internal/weather"
@@ -113,13 +112,10 @@ func serve(o options) error {
 	cfg := session.Config{
 		Shutdown: shutdown,
 		Refresh:  o.refresh, AgendaRefresh: o.agendaRefresh,
-		TaskPool:      tasks.NewPool(),
-		TrelloBaseURL: o.trelloURL,
-		Checklists:    kept.checklists,
-		Timers:        kept.timers,
-		Recurring:     kept.recurring,
-		Tasklists:     kept.tasklists,
-		Returns:       kept.returns,
+		Checklists: kept.checklists,
+		Timers:     kept.timers,
+		Recurring:  kept.recurring,
+		Tasklists:  kept.tasklists,
 		Backup: func() (string, error) {
 			return backup.Create(o.backupDir, o.files(), time.Now())
 		},
@@ -192,8 +188,8 @@ func serve(o options) error {
 
 	// The web pages, over HTTP for a web server in front, which gives
 	// their public HTTPS address, set on the admin menu.
-	webHandler := &web.Server{Users: userStore, Audit: auditLog, TrelloBaseURL: o.trelloURL,
-		Tasks: func(ctx context.Context, u users.User, all bool) any { return sources.APITasks(ctx, u, all) }}
+	webHandler := &web.Server{Users: userStore, Audit: auditLog,
+		Tasks: func(u users.User, all bool) any { return sources.APITasks(u, all) }}
 	logRequests := func(h http.Handler) http.Handler { return web.LogRequests(h, nil) }
 	if o.httpPort != 0 {
 		httpAddr := net.JoinHostPort(o.host, fmt.Sprint(o.httpPort))

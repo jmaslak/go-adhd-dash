@@ -34,8 +34,6 @@ const (
 	modeGoogle
 	modeGoogleClient
 	modeSite
-	modeTrello
-	modeTrelloKey
 	modePassword
 	modeMoveTask
 	modeSettings
@@ -45,7 +43,6 @@ const (
 	modeTasklists
 	modePreferences
 	modeTermTest
-	modeTaskDetails
 	modeRecurring
 	modeTLS
 	modeWebTerm
@@ -120,18 +117,15 @@ var screens = [modeCount]screenDef{
 	modeGoogle:           {name: "Google calendar", draw: (*session).drawGoogle, key: (*session).keyGoogle},
 	modeGoogleClient:     {name: "Google client", draw: (*session).drawGoogleClient, key: (*session).keyGoogleClient},
 	modeSite:             {name: "Web site", draw: (*session).drawSite, key: (*session).keySite},
-	modeTrello:           {name: "Trello", draw: (*session).drawTrello, key: (*session).keyTrello},
-	modeTrelloKey:        {name: "Trello API key", draw: (*session).drawTrelloKey, key: (*session).keyTrelloKey},
 	modePassword:         {name: "Change password", draw: (*session).drawPassword, key: (*session).keyPassword},
 	modeMoveTask:         {name: "Move tasks", draw: (*session).drawMoveTask, key: (*session).keyMoveTask},
 	modeSettings:         {name: "Settings", draw: (*session).drawSettings, key: (*session).keySettings},
-	modeBrowse:           {name: "Trello lists", draw: (*session).drawBrowse, key: (*session).keyBrowse},
+	modeBrowse:           {name: "Lists", draw: (*session).drawBrowse, key: (*session).keyBrowse},
 	modeSignup:           {name: "Sign up", draw: (*session).drawSignup, key: (*session).keySignup},
 	modeTimer:            {name: "Timer", live: true, draw: (*session).drawTimer, key: (*session).keyTimer},
 	modeTasklists:        {name: "Tasklists", draw: (*session).drawTasklists, key: (*session).keyTasklists},
 	modePreferences:      {name: "Preferences", draw: (*session).drawPreferences, key: (*session).keyPreferences},
 	modeTermTest:         {name: "Terminal test", draw: (*session).drawTermTest, key: (*session).keyTermTest},
-	modeTaskDetails:      {name: "Task details", draw: (*session).drawTaskDetails, key: (*session).keyTaskDetails},
 	modeRecurring:        {name: "Recurring task", draw: (*session).drawRecurring, key: (*session).keyRecurring},
 	modeTLS:              {name: "TLS", draw: (*session).drawTLS, key: (*session).keyTLS},
 	modeWebTerm:          {name: "Web terminal", draw: (*session).drawWebTerm, key: (*session).keyWebTerm},

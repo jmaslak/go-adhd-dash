@@ -33,19 +33,8 @@ type view struct {
 	AgendaEnabled bool
 	Agenda        agenda.Snapshot
 
-	// TasksEnabled is whether the user has Trello lists linked; without,
-	// nothing of Trello is shown.
-	TasksEnabled bool
-
-	// Tasks are those the dashboard shows: the Trello tasks, then those on
-	// the user's tasklists. TasksErr is why the last fetch of the Trello
-	// ones failed, TasksFetched when they were last fetched (zero if
-	// never: with TasksErr, there are none), and TasksLoading whether the
-	// first fetch is still under way.
-	Tasks        []tasks.Task
-	TasksErr     error
-	TasksFetched time.Time
-	TasksLoading bool
+	// Tasks are those the dashboard shows from the user's tasklists.
+	Tasks []tasks.Task
 
 	// TasklistsErr is why the tasklists could not be read.
 	TasklistsErr error
@@ -75,10 +64,9 @@ type view struct {
 }
 
 // gather reads the current state of every source: the agenda from
-// agendaCache, the tasks from taskCache and the busy state from light, nil
-// for none, and the checklists and timer owner's: none for owner zero, no
-// one. Times are given in now's time zone.
-func gather(cfg Config, now time.Time, agendaCache *agenda.Cache, taskCache *tasks.Cache, owner int, light busy.Source) view {
+// agendaCache and the busy state from light, nil for none, and the tasks,
+// checklists and timer owner's: none for owner zero, no one. Times are given in now's time zone.
+func gather(cfg Config, now time.Time, agendaCache *agenda.Cache, owner int, light busy.Source) view {
 	v := view{Now: now}
 	if light != nil {
 		v.Busy = light.Status()
@@ -113,13 +101,8 @@ func gather(cfg Config, now time.Time, agendaCache *agenda.Cache, taskCache *tas
 		}
 	}
 
-	if taskCache != nil {
-		snap := taskCache.Snapshot()
-		v.TasksEnabled = true
-		v.Tasks, v.TasksErr, v.TasksFetched, v.TasksLoading = snap.Tasks, snap.Err, snap.Fetched.In(now.Location()), snap.Loading
-	}
 	if cfg.Tasklists != nil && owner != 0 {
-		v.Tasks, v.TasklistsErr = withEntries(cfg.Tasklists, owner, v.Tasks, now.Location())
+		v.Tasks, v.TasklistsErr = withEntries(cfg.Tasklists, owner, now.Location())
 	}
 	return v
 }

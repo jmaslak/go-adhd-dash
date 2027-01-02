@@ -4,7 +4,6 @@
 package session
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/jmaslak/go-adhd-dash/internal/db"
 	"github.com/jmaslak/go-adhd-dash/internal/recurring"
+	"github.com/jmaslak/go-adhd-dash/internal/tasklist"
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
@@ -51,9 +51,14 @@ func addRecurring(t *testing.T, s *recurring.Store, title string, interval int, 
 func TestUserTasks(t *testing.T) {
 	s := openRecurring(t)
 	due := addRecurring(t, s, "Water plants", 2, "09:00") // now is 10:00
-	later := addRecurring(t, s, "Stretch", 1, "15:30")
-	trello := &fakeTasks{snap: tasks.Snapshot{Tasks: someTasks(2), Fetched: now}}
-	u := userTasks{trello: trello, store: s, owner: 1, now: func() time.Time { return now }}
+	addRecurring(t, s, "Stretch", 1, "15:30")
+	lists := &tasklist.Store{Dir: t.TempDir()}
+	for _, title := range []string{"task 1", "task 2"} {
+		if err := lists.Save(1, tasklist.Entry{Title: title}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := userTasks{tasklists: lists, store: s, owner: 1, now: func() time.Time { return now }}
 
 	snap := u.Snapshot()
 	if len(snap.Tasks) != 4 || snap.Err != nil {
@@ -67,7 +72,7 @@ func TestUserTasks(t *testing.T) {
 		t.Errorf("the recurring task not due: %+v", got)
 	}
 	if isRecurring(snap.Tasks[0]) {
-		t.Errorf("a Trello task is recurring: %+v", snap.Tasks[0])
+		t.Errorf("a tasklist task is recurring: %+v", snap.Tasks[0])
 	}
 	// On the task screen, recurring tasks are colored as on the
 	// dashboard: the one due an hour green, the one due later blue; one
@@ -92,42 +97,34 @@ func TestUserTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := context.Background()
-	if err := u.Move(ctx, snap.Tasks[2], tasks.Destination{}); err == nil {
+	if err := u.Move(snap.Tasks[2], tasks.Destination{}); err == nil {
 		t.Error("moved a recurring task")
 	}
-	if err := u.Reposition(ctx, snap.Tasks[2], "top"); err == nil {
+	if err := u.Reposition(snap.Tasks[2], 0); err == nil {
 		t.Error("repositioned a recurring task")
 	}
-	if err := u.Rename(ctx, snap.Tasks[3], "Stretch well"); err != nil {
-		t.Error(err)
+	if err := u.SetNotes(snap.Tasks[2], nil, "x"); err == nil {
+		t.Error("gave a recurring task notes")
 	}
-	if err := u.Archive(ctx, snap.Tasks[0]); err != nil || len(trello.archived) != 1 {
-		t.Errorf("archiving a Trello task: %v, %v", err, trello.archived)
+	if err := u.Archive(snap.Tasks[0]); err != nil {
+		t.Errorf("archiving a tasklist task: %v", err)
 	}
-	if err := u.Archive(ctx, snap.Tasks[2]); err != nil {
+	if err := u.Archive(snap.Tasks[2]); err != nil {
 		t.Fatal(err)
 	}
 	// Archived as shown again, it is not done twice.
-	if err := u.Archive(ctx, snap.Tasks[2]); err == nil {
+	if err := u.Archive(snap.Tasks[2]); err == nil {
 		t.Error("done twice for one showing")
 	}
 	r, err := s.Get(1, due.ID)
 	if err != nil || !r.Due.Equal(recurring.DateOf(now).AddDays(2)) {
 		t.Errorf("after done: %+v, %v", r, err)
 	}
-	if r, _ := s.Get(1, later.ID); r.Title != "Stretch well" {
-		t.Errorf("renamed: %+v", r)
-	}
 
-	// Without Trello, the recurring tasks alone, and Trello changes refused.
-	u.trello = nil
+	// The task on a tasklist archived is gone, and the recurring one stays.
 	snap = u.Snapshot()
-	if len(snap.Tasks) != 2 || snap.Err != nil || snap.Fetched.IsZero() {
-		t.Errorf("without Trello: %+v", snap)
-	}
-	if err := u.Archive(ctx, someTasks(1)[0]); err == nil {
-		t.Error("archived a Trello task with no Trello")
+	if len(snap.Tasks) != 3 || snap.Tasks[0].Title != "task 2" || snap.Err != nil {
+		t.Errorf("after archiving: %+v", snap)
 	}
 }
 
@@ -367,7 +364,7 @@ func TestRecurringScreen(t *testing.T) {
 }
 
 func TestTaskListRecurringKeys(t *testing.T) {
-	all := append(someTasks(1), tasks.Task{Number: 2, Title: "Water plants", Tags: []string{recurringTag, "due 09:00"}, CardID: "recurring:7:2026-09-27:540"})
+	all := append(someTasks(1), tasks.Task{Number: 2, Title: "Water plants", Tags: []string{recurringTag, "due 09:00"}, ID: "recurring:7:2026-09-27:540"})
 	tp := &taskPageState{}
 	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF2}, all, 1, &fakeTasks{}, noLog); a != taskListRecurring {
 		t.Errorf("PF2: %v", a)
@@ -375,7 +372,7 @@ func TestTaskListRecurringKeys(t *testing.T) {
 	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF5, Values: map[string]string{"mark:recurring:7:2026-09-27:540": "X"}}, all, 1, &fakeTasks{}, noLog); a != taskListStay || !strings.Contains(tp.message, "cannot be moved") {
 		t.Errorf("PF5 on a recurring task: %v %q", a, tp.message)
 	}
-	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF1}, all, 1, &fakeTasks{}, noLog); a != taskListDetails || tp.detailsOf.CardID != all[1].CardID {
+	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF1}, all, 1, &fakeTasks{}, noLog); a != taskListDetails || tp.detailsOf.ID != all[1].ID {
 		t.Errorf("PF1 on a recurring task: %v %+v", a, tp.detailsOf)
 	}
 	f := &fakeTasks{}
@@ -386,7 +383,7 @@ func TestTaskListRecurringKeys(t *testing.T) {
 
 	tp = &taskPageState{view: &listView{}}
 	if a := tp.handleList(go3270.Response{AID: go3270.AIDPF2}, all, 1, &fakeTasks{}, noLog); a != taskListStay || !tp.isError {
-		t.Errorf("PF2 on a Trello list: %v %q", a, tp.message)
+		t.Errorf("PF2 on a tasklist: %v %q", a, tp.message)
 	}
 
 	screen := buildTaskConfirm(24, 80, now, &taskPageState{confirming: all[1:]})

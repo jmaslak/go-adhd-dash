@@ -5,7 +5,6 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -361,11 +360,11 @@ func TestCookieSecure(t *testing.T) {
 	if !secure("https://adhd.example.com/") || secure("http://localhost:3280/") {
 		t.Errorf("secure wrong")
 	}
-	if got := fmt.Sprint(cookiePaths("https://example.com/adhd/")); got != "[/adhd/google /adhd/trello]" {
-		t.Errorf("cookie paths %s", got)
+	if got := cookiePath("https://example.com/adhd/"); got != "/adhd/google" {
+		t.Errorf("cookie path %s", got)
 	}
-	if got := fmt.Sprint(cookiePaths("https://example.com/")); got != "[/google /trello]" {
-		t.Errorf("cookie paths %s", got)
+	if got := cookiePath("https://example.com/"); got != "/google" {
+		t.Errorf("cookie path %s", got)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/google/login", nil)
 	req.Header.Set("Referer", "https://adhd.example.com/google")
@@ -376,156 +375,4 @@ func TestCookieSecure(t *testing.T) {
 	if sameOrigin(req, "https://adhd.example.com/") {
 		t.Errorf("another origin accepted")
 	}
-}
-
-func TestTrelloLink(t *testing.T) {
-	r := newAuthRig(t)
-	trello := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		q := req.URL.Query()
-		if req.URL.Path != "/1/members/me" || q.Get("key") != "tkey" || q.Get("token") != "GoodToken123" {
-			http.Error(w, "invalid token", http.StatusUnauthorized)
-			return
-		}
-		w.Write([]byte(`{"id": "m1", "username": "joelle_t"}`)) //nolint:errcheck
-	}))
-	defer trello.Close()
-	r.server.TrelloBaseURL = trello.URL
-	if resp, body := r.do(http.MethodGet, "/trello", nil); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(body, "No Trello API key") {
-		t.Errorf("no key: %s", resp.Status)
-	}
-	if err := r.store.SetTrelloClient(&users.TrelloClient{APIKey: "tkey"}); err != nil {
-		t.Fatal(err)
-	}
-
-	_, body := r.do(http.MethodGet, "/trello", nil)
-	if !strings.Contains(body, "<h1>Link your Trello account</h1>") || !strings.Contains(body, "This is not your Trello password.") ||
-		!strings.Contains(body, `action="`+r.srv.URL+`/trello/login"`) {
-		t.Fatalf("Trello sign-in page:\n%s", body)
-	}
-	// Signing in here signs in for both, by a cookie for each.
-	resp, _ := r.login2("/trello/login")
-	if resp.Header.Get("Location") != r.srv.URL+"/trello" || len(resp.Cookies()) != 2 {
-		t.Fatalf("sign in: to %q, cookies %v", resp.Header.Get("Location"), resp.Cookies())
-	}
-	if _, body := r.do(http.MethodGet, "/google", nil); !strings.Contains(body, "Signed in as") {
-		t.Errorf("not signed in on /google after signing in on /trello")
-	}
-	_, body = r.do(http.MethodGet, "/trello", nil)
-	csrf := between(body, `name="csrf" value="`, `"`)
-	if !strings.Contains(body, "Link your Trello account</a>") {
-		t.Fatalf("link page:\n%s", body)
-	}
-
-	// A token posted with no link begun is refused.
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("token with no link begun taken")
-	}
-
-	// Begun, the browser goes to Trello, which sends it back to the
-	// callback, with the state it was begun with, whose script posts the
-	// token.
-	resp, _ = r.do(http.MethodGet, "/trello/start", nil)
-	to, _ := url.Parse(resp.Header.Get("Location"))
-	back, _ := url.Parse(to.Query().Get("return_url"))
-	state := back.Query().Get("state")
-	if resp.StatusCode != http.StatusFound || to.Query().Get("key") != "tkey" || len(state) < 40 ||
-		back.Scheme+"://"+back.Host+back.Path != r.srv.URL+"/trello/callback" {
-		t.Fatalf("start: %s to %q", resp.Status, resp.Header.Get("Location"))
-	}
-	// Coming back without that state, or with another, shows no script and
-	// no session token: a page elsewhere sending the browser there, with a
-	// token of its own in the fragment, gets nothing posted.
-	for _, q := range []string{"", "?state=", "?state=" + state + "x"} {
-		resp, body := r.do(http.MethodGet, "/trello/callback"+q, nil)
-		if resp.StatusCode != http.StatusBadRequest || strings.Contains(body, "<script>") || !strings.Contains(body, "not from a link begun here") {
-			t.Errorf("callback%s: %s\n%s", q, resp.Status, body)
-		}
-	}
-	resp, body = r.do(http.MethodGet, "/trello/callback?state="+state, nil)
-	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src '"+trelloScriptHash+"'") || !strings.Contains(body, "<script>"+trelloScript+"</script>") {
-		t.Errorf("callback: CSP %q\n%s", csp, body)
-	}
-	if strings.Count(body, `name="state" value="`+state+`"`) != 2 {
-		t.Errorf("callback page does not carry the state:\n%s", body)
-	}
-	// Without the session's token, refused; that spends the link.
-	r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {"wrong"}, "state": {state}, "token": {"GoodToken123"}})
-	if r.trello() != nil {
-		t.Fatalf("token taken without the session's token")
-	}
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("a spent link's state taken")
-	}
-	// Without the state, refused, and spent too.
-	state = r.beginTrello()
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("token taken without the state")
-	}
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("state taken after a try without it")
-	}
-	// Begun again, the earlier state is no longer good.
-	old := r.beginTrello()
-	state = r.beginTrello()
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {old}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("an earlier state taken")
-	}
-	// Too long ago, refused.
-	state = r.beginTrello()
-	r.now = r.now.Add(authLife)
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") || r.trello() != nil {
-		t.Errorf("a link begun too long ago taken")
-	}
-	state = r.beginTrello()
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"BadToken"}}); !strings.Contains(body, "Trello did not accept the token") {
-		t.Errorf("bad token: %s", body)
-	}
-	state = r.beginTrello()
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"not a token!"}}); !strings.Contains(body, "no usable token") {
-		t.Errorf("malformed token taken")
-	}
-	state = r.beginTrello()
-	_, body = r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"GoodToken123"}})
-	if l := r.trello(); l == nil || l.APIKey != "tkey" || l.Token != "GoodToken123" || l.Username != "joelle_t" {
-		t.Fatalf("linked %+v:\n%s", l, body)
-	}
-	if !strings.Contains(body, "Linked.") || !strings.Contains(body, "<strong>joelle_t</strong>") || !strings.Contains(body, `href="`+r.srv.URL+`/3270/"`) {
-		t.Errorf("linked page:\n%s", body)
-	}
-	// Used once.
-	if _, body := r.do(http.MethodPost, "/trello/token", url.Values{"csrf": {csrf}, "state": {state}, "token": {"GoodToken123"}}); !strings.Contains(body, "not from a link begun here") {
-		t.Errorf("a link used twice")
-	}
-}
-
-// beginTrello begins linking Trello, returning the state Trello is to bring
-// back.
-func (r *authRig) beginTrello() string {
-	r.t.Helper()
-	resp, _ := r.do(http.MethodGet, "/trello/start", nil)
-	to, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	back, err := url.Parse(to.Query().Get("return_url"))
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return back.Query().Get("state")
-}
-
-// login2 signs joelle in at path.
-func (r *authRig) login2(path string) (*http.Response, string) {
-	r.t.Helper()
-	return r.do(http.MethodPost, path, url.Values{"name": {"joelle"}, "password": {"secret"}})
-}
-
-// trello is joelle's Trello link as saved.
-func (r *authRig) trello() *users.TrelloLink {
-	r.t.Helper()
-	list, _, err := r.store.Load()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return list[1].Trello
 }

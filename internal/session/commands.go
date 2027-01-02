@@ -46,10 +46,9 @@ var commands = []command{
 	{name: "down", aliases: []string{"next"}, key: "PF8", what: "Next page of tasks", run: func(s *session) { s.dash.page++ }}, // the dashboard keeps it to the pages there are
 	{name: "refresh", key: "Enter", what: "Redraw the dashboard now", run: func(*session) {}},
 	{name: "chat", key: "PF11", what: "Chat with the other sessions", run: func(s *session) { s.mode, s.chat = modeChat, chatState{} }},
-	{name: "settings", what: "Your settings: Google calendar, Trello, password", run: (*session).openSettings},
+	{name: "settings", what: "Your settings: calendar, tasklists, password", run: (*session).openSettings},
 	// On the settings screen, and still typed directly.
 	{name: "google", aliases: []string{"gcal"}, what: "Connect your Google calendar; choose calendars", hidden: true, run: func(s *session) { s.openSetting("google", modeDashboard) }},
-	{name: "trello", what: "Link Trello; choose the lists of your tasks", hidden: true, run: func(s *session) { s.openSetting("trello", modeDashboard) }},
 	{name: "password", aliases: []string{"passwd"}, what: "Change your password", hidden: true, run: func(s *session) { s.openSetting("password", modeDashboard) }},
 	{name: "admin", what: "Admin menu: shut down the server", run: (*session).openAdmin},
 	{name: "help", aliases: []string{"?"}, what: "This list of commands", run: func(s *session) { s.mode = modeHelp }},
@@ -207,7 +206,7 @@ func (s *session) setBusy(key rune) {
 // openTasks opens the task screen.
 func (s *session) openTasks() {
 	if s.cfg.ownTasks(s.user) == nil {
-		s.message = "No Trello lists are linked; link them in SETTINGS."
+		s.message = "Tasks are not available."
 		return
 	}
 	s.mode, s.tasks = modeTasks, taskPageState{}

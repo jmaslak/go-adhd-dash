@@ -59,7 +59,7 @@ func (s *Server) serveAPI(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
-	body, err := json.MarshalIndent(s.Tasks(r.Context(), u, all), "", "  ")
+	body, err := json.MarshalIndent(s.Tasks(u, all), "", "  ")
 	if err != nil {
 		log.Printf("web: api: %q's tasks: %v", u.Name, err)
 		http.Error(w, "internal error", http.StatusInternalServerError)

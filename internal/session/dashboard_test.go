@@ -371,14 +371,14 @@ func TestDashboardDegraded(t *testing.T) {
 		Busy:          busy.Status{Enabled: true, Light: "off", Problem: "no Luxafor flag attached"},
 		AgendaEnabled: true,
 		Agenda:        agenda.Snapshot{Err: errors.New("no Google credentials")},
-		TasksErr:      errors.New("reading task directory: no such file"),
+		TasklistsErr:  errors.New("reading tasklists: no such file"),
 	}
 	s, _, _, _ := buildDashboard(24, 80, v, 0, "")
 	text := strings.Join(screenText(t, s, 24, 80), "\n")
 	for _, want := range []string{
 		"(busy light: no Luxafor flag attached)",
 		"calendar unavailable: no Google credentials",
-		"TASKS reading task directory",
+		"[tasklist] reading tasklists: no such file",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("screen lacks %q:\n%s", want, text)
@@ -513,21 +513,6 @@ func TestDashboardChecklistsError(t *testing.T) {
 	s, _, _, _ = buildDashboard(24, 80, v, 0, "")
 	if text := strings.Join(screenText(t, s, 24, 80), "\n"); strings.Contains(text, "All tasks completed!") || !strings.Contains(text, "TASKS 1 open") {
 		t.Errorf("starred checklist not counted as open:\n%s", text)
-	}
-}
-
-func TestDashboardTaskFetchStatus(t *testing.T) {
-	v := view{Now: now, TasksLoading: true}
-	s, _, _, _ := buildDashboard(24, 80, v, 0, "")
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "TASKS fetching from Trello") || strings.Contains(text, "All tasks completed!") {
-		t.Errorf("first fetch under way:\n%s", text)
-	}
-
-	v = sampleView(2)
-	v.TasksFetched, v.TasksErr = now.Add(-20*time.Minute), errors.New("trello: timeout")
-	s, _, _, _ = buildDashboard(24, 80, v, 0, "")
-	if text := strings.Join(screenText(t, s, 24, 80), "\n"); !strings.Contains(text, "TASKS 2 open stale, from 09:40: trello: timeout") || !strings.Contains(text, " [work] task 2") {
-		t.Errorf("stale tasks should still be listed, noted as stale:\n%s", text)
 	}
 }
 

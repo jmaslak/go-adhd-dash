@@ -16,7 +16,7 @@ screen shows:
   other person invited to declined has a red `X` before its title. If the
   meetings do not all fit alongside the tasks, the first page gives them the room and the
   tasks move to later pages;
-- the **tasks**: the cards on the Trello lists the user has linked (see
+- the **tasks**: those on the user's tasklists (see
   [Tasks](#tasks)), then their recurring tasks that are due (see
   [Recurring tasks](#recurring-tasks)), then their starred checklists;
 - the **weather** now, in the title row, just left of the clock: the temperature, the chance of rain or snow, and the sky,
@@ -55,26 +55,6 @@ They were once dotfiles (`~/.adhd-dash-users.json` and so on): at startup,
 a file left at its default name that is missing, where its old dotfile is
 there, is given the dotfile, renamed, and the server logs it. With both,
 the new one is used and the old one left alone.
-
-### Trying it out with fake tasks
-
-`./fake-trello.sh` runs the server (with `go run`) on port 3299 against a
-stand-in for Trello, with made-up boards and cards, a made-up agenda, and
-the busy light's hardware off, so that the task screens can be tried
-without a Trello account. Every data file goes in `fake-run/` (or
-`$FAKE_DIR`), which is kept between runs; nothing in the home directory is
-touched. Log in as `demo`, password `dashdemo`: that user is an admin,
-linked to three of the fake lists, with the other three to see with `PF9`.
-Moving, completing, renaming, reordering and adding cards all work, and
-last until the script stops; the cards start afresh at each run. `PORT`
-and `TRELLO_ADDR` change the TN3270 port and the fake's address
-(`127.0.0.1:3298`), and flags given to the script are passed on to the
-server.
-
-The stand-in is `cmd/fake-trello`, which first readies the users file
-given with `-users-file` (making it if need be, and setting the Trello API
-key, the user and their link afresh each time), then serves the fake API
-until stopped. The server reads it in place of Trello with `-trello-url`.
 
 ### Installing on Ubuntu
 
@@ -130,8 +110,8 @@ alone.
 
 ### Backups
 
-`-backup`, or admin menu option `8`, saves the configuration and data,
-the users file (users, passwords, Google and Trello links, the OAuth
+`-backup`, or admin menu option `7`, saves the configuration and data,
+the users file (users, passwords, Google links, the OAuth
 clients, the site address), the database and every user's tasklists, in one
 archive in `-backup-dir` (`~/backup`), named for when it was made
 (`-backup` then exits):
@@ -185,10 +165,9 @@ sudo systemctl start adhd-dash
 | `-control-port` | `0` (none) | UDP port, on `-host`, for go-busy-indicator's `busy` command to set the busy light; unauthenticated, so firewall it |
 | `-externalrgb` | (none) | command run with red, green and blue arguments (0–255) at each change of the busy light's color |
 | `-agenda-file` | (none) | show every user the agenda in a JSON file instead of their Google calendars |
-| `-trello-url` | Trello's | the Trello API's address, for a stand-in such as `cmd/fake-trello` (see [Trying it out with fake tasks](#trying-it-out-with-fake-tasks)) |
 | `-agenda-refresh` | `5m` | how often a user's calendars are read |
 | `-http-port` | `3280` | TCP port the web pages (home page, privacy policy, terms of service) are served on over plain HTTP, on `-host`; `0` for none (see [Web site](#web-site)) |
-| `-tls-domain-file` | `~/adhd-dash-tls-domain.txt` | plain text file the TLS domain, set on admin menu option `9`, is kept in; none, or no file, for no TLS (see [TLS](#tls)) |
+| `-tls-domain-file` | `~/adhd-dash-tls-domain.txt` | plain text file the TLS domain, set on admin menu option `8`, is kept in; none, or no file, for no TLS (see [TLS](#tls)) |
 | `-https-port` | `443` | TCP port, on `-host`, the web pages are served on over HTTPS while there is a TLS domain; `0` for none |
 | `-acme-http-port` | `80` | TCP port, on `-host`, answering Let's Encrypt's `http-01` challenges and sending browsers to HTTPS, while there is a TLS domain; `0` for none |
 | `-tls-dir` | `~/adhd-dash-certs` | where the certificates, their keys and the ACME account key are kept |
@@ -196,7 +175,7 @@ sudo systemctl start adhd-dash
 | `-tls-acme-url` | Let's Encrypt's | the certificate authority's ACME directory (Let's Encrypt's staging one, `https://acme-staging-v02.api.letsencrypt.org/directory`, for trying it out) |
 | `-tls-import-cert`, `-tls-import-key` | (none) | import a certificate chain and its key (PEM) into `-tls-dir` for the names it is for, then exit |
 | `-web3270-bin` | `web3270` | web3270's program, a path or a name looked for in `$PATH` (see [Web terminal](#web-terminal)) |
-| `-web3270-file` | `~/adhd-dash-web3270.txt` | plain text file saying the web terminal is enabled, set on admin menu option `10` |
+| `-web3270-file` | `~/adhd-dash-web3270.txt` | plain text file saying the web terminal is enabled, set on admin menu option `9` |
 | `-web3270-proxy-port` | `32700` | TCP port, on `-host`, the web terminal is served on over HTTPS |
 | `-web3270-port` | `3271` | TCP port web3270 itself listens on, over HTTP, on the loopback address |
 | `-web3270-tn3270-port` | `3272` | TCP port of the unencrypted TN3270 port, on the loopback address, web3270 is locked to |
@@ -229,7 +208,7 @@ calendar information at all.
   cursor is on in the task list, or redraw now
 - `PF3`: disconnect
 
-After the Trello tasks and the tasks on the user's tasklists, the
+After the tasks on the user's tasklists, the
 dashboard's task list has the recurring tasks that are due, each tagged
 `[recurring]`, with when it came due (`(due 09:00)`, or `(due Fri 08:00)`
 for an earlier day). One due for over an hour, past due, has its title and
@@ -255,10 +234,10 @@ few aliases (`task`, `calendar`, `cl`, `wx`, `next`, `prev`, `quit`,
 `settings` is the user's own settings, one option per row with how each
 stands, chosen by number as the admin menu's are: `1` changes their
 password, `2` connects their Google calendar and chooses its calendars
-(showing, e.g., "connected, 2 calendars shown"), `3` links Trello and
-chooses their task lists, `4` sets their general preferences, `5` tests the
-terminal, `6` sets their own PurpleAir sensor (showing "sensor 12345"),
-`7` sets up their tasklists, and `8` makes an API key (see [API](#api)).
+(showing, e.g., "connected, 2 calendars shown"), `3` sets
+their general preferences, `4` tests the terminal, `5` sets their own
+PurpleAir sensor (showing "sensor 12345"), `6` sets up their tasklists, and
+`7` makes an API key (see [API](#api)).
 Each of those comes back to the settings screen, saying what was
 done.
 
@@ -293,7 +272,7 @@ where the cursor was. `PA1`-`PA3` and `Clear` send neither what was typed
 nor the cursor, and the screen says so. `PF3` goes back.
 
 The tasklists screen is for the user's own lists of one-time tasks, kept by
-the server rather than in Trello. Each user starts with one, `Inbox`. They
+the server. Each user starts with one, `Inbox`. They
 are listed in alphabetical order; one added or renamed takes its place when
 saved. The order they are in on other screens is not changed. Type a name on
 a blank row to add a tasklist, or over a name to rename it, its tasks
@@ -331,8 +310,7 @@ IANA zone name, such as `America/Denver`, `Europe/Amsterdam` or `UTC`;
 blank is the server's. Every time the user is shown is in it: the clock
 in each screen's title, the agenda and calendar (an all-day event keeps
 its date), the timer's end, recurring tasks' due times (a task due at
-09:00 is due at 09:00 in the user's zone), Trello due dates and comments,
-chat messages, and the activity viewer. A zone that does not exist is
+09:00 is due at 09:00 in the user's zone), tasks' due dates, chat messages, and the activity viewer. A zone that does not exist is
 refused. `PF1` with the cursor on the time zone lists every zone, in
 columns, opening at the page of the one typed, which is picked out; `PF7`
 and `PF8` page, and `PF3` goes back to the preferences as they were typed.
@@ -348,7 +326,7 @@ Japan, Amsterdam and UTC), filled in on the screen. Blank rows are
 dropped and the rest kept in order; with every row blank, the calendar
 shows none. A name without a zone, or a zone that does not exist, is
 refused. `Enter` saves them (the settings screen then shows "no flashing"
-and the zone beside option `4`); `PF3` goes back without saving. They
+and the zone beside option `3`); `PF3` goes back without saving. They
 are kept with the user in `-users-file`, as `"preferences": {"no_flash":
 true, "time_zone": "America/Denver", "clocks": [{"zone": "Asia/Tokyo",
 "name": "Japan"}], "location": {"typed": "Portland, ME", "name":
@@ -357,7 +335,7 @@ true, "time_zone": "America/Denver", "clocks": [{"zone": "Asia/Tokyo",
 ones, `[]` for none; no `location` for Denver; no `units` for the usual
 ones there), and
 take effect at once, in every session of theirs. The login screen, before anyone is logged in, shows
-the server's time. The commands `google` (or `gcal`), `trello` and `password`
+the server's time. The commands `google` (or `gcal`) and `password`
 (or `passwd`) still open them straight from the dashboard, and come back
 there, but `help` does not list them. The dashboard's timed redraw writes over the screen
 without erasing it, so a command half typed survives it.
@@ -412,17 +390,15 @@ The admin menu (`admin`) lists its options by number; type one on the
   (see [Agenda](#agenda)).
 - `6`: the web site: its public address, and the organization and contact
   email its privacy policy and terms name (see [Web site](#web-site)).
-- `7`: the Trello API key every user links their Trello account through
-  (see [Tasks](#tasks)).
-- `8`: back up the users, database and tasklists, at once, as `-backup`
+- `7`: back up the users, database and tasklists, at once, as `-backup`
   does; the menu says the archive's name and directory, or why it failed (see
   [Backups](#backups)).
-- `9`: TLS: the domain name the server is reached at, which turns on TLS
+- `8`: TLS: the domain name the server is reached at, which turns on TLS
   for terminals and HTTPS for the web pages, or blanked, turns them off,
   each after a confirmation (`PF4`); see [TLS](#tls).
-- `10`: the web terminal: enable or disable web3270 (`Y` / `N`); see
+- `9`: the web terminal: enable or disable web3270 (`Y` / `N`); see
   [Web terminal](#web-terminal).
-- `11`: the AirNow API key the air quality is measured through (see
+- `10`: the AirNow API key the air quality is measured through (see
   [Weather](#weather)).
 
 ### Users
@@ -583,45 +559,28 @@ shown with `PF9`, which has a filter of its own. Marks on tasks the filter
 hides are kept and still count: `PF5` and `PF6` act on every task marked,
 and the confirmation lists them all.
 
-- `PF1`: the task's details, to rename it: its notes, checklists and more
-  (below); on a recurring task, its screen, to edit it; on a task on a
-  tasklist, its title and due date, to change them
+- `PF1`: the task's own screen, to change its title and due date and see its
+  notes (below); on a recurring task, its screen, to edit it
 - `PF2`: add a recurring task (see [Recurring tasks](#recurring-tasks))
-- `PF4`: add a task to a tasklist or Trello list
-- `PF5`: move the marked tasks to another tasklist or Trello list, after
-  confirmation
+- `PF4`: add a task to a tasklist
+- `PF5`: move the marked tasks to another tasklist, after confirmation
 - `PF6`: complete the marked tasks, after confirmation
 - `PF7` / `PF8`: previous / next page
-- `PF9`: show any tasklist or Trello list, including those not on
-  the task list, on a task screen of their own
+- `PF9`: show any tasklist, including those not on the task list, on a
+  task screen of its own
 - `PF10` / `PF11`: move the task marked (or, with none marked, the one the
-  cursor is on) up / down one place in its tasklist or Trello list
+  cursor is on) up / down one place in its tasklist
 - `Enter`: keep the marks typed, and apply the filter typed
 - `PF4` (on a confirmation): complete
 - `PF3`: back (from a confirmation, to the list with the marks kept)
 
-`PF1` shows the details of the task marked, or with none marked, the one the
-cursor is on, read from its Trello card: its full title and its due date
-(marked overdue, or complete), to type over, then, only to look at, its
-list, its labels, its notes (Trello's description, which `PF4` edits), each
-of its checklists with how many items are done and each item checked `[X]`
-or not `[ ]`, and its newest twenty comments, long text wrapped, a page at a
-time (`PF7` / `PF8`). `PF3` goes back with the marks kept. It works on a
-list shown with `PF9` too. (The task screen's help row leaves out `PF5` and
-`PF6`, for room: the row above it says what they do.)
+`PF1` shows the screen of the task marked, or with none marked, the one the
+cursor is on: its title and its due date, to type over, and its notes, which
+`PF4` edits. `Enter` saves the title and due date, and the task screen shows
+them. It works on a list shown with `PF9` too. (The task screen's help row
+leaves out `PF5` and `PF6`, for room: the row above it says what they do.)
 
-To rename a task, type over its title on its details screen (the first
-page; the field takes up to four rows, as the title needs) and press
-`Enter`: the task is renamed at once, and `PF3` then goes back to the task
-screen, which shows the new title. Only `Enter` saves; other keys keep what
-was typed, paging too. `PF3` with a
-title typed and not saved warns first: `Enter` saves it, or `PF3` again
-goes back without saving. If it cannot be renamed, the screen says why and
-keeps what was typed. A title cannot be blanked (to finish a task,
-complete it). A title too long for the field is shown cut short; typing
-over it renames the task to what is typed.
-
-`PF4` on the `PF1` screen of a Trello card or a task on a tasklist shows its
+`PF4` on the `PF1` screen of a task on a tasklist shows its
 notes, to read and edit, a page at a time (`PF7` / `PF8`). Type over them
 and press `PF4`, which asks before saving: `PF4` again saves every page and
 goes back to the task, and `PF3` returns to editing. `PF3` leaves without
@@ -639,74 +598,45 @@ the line there. A character the terminal cannot show is a `?`, and is kept
 as it was unless it is typed over.
 
 Notes can be up to 16,384 characters. If they were changed somewhere else,
-at Trello for example, after they were opened, saving asks again
+in another session for example, after they were opened, saving asks again
 rather than lose that change: `PF4` replaces them, and `PF3` returns to
 editing.
 
-A Trello card or a task on a tasklist can have a due date, typed as
+A task on a tasklist can have a due date, typed as
 `yyyy-mm-dd` when adding it (`PF4`) or on its `PF1` screen; blank is none.
 It is due by the end of that day, in the user's time zone. The task screen
 shows it as a tag (`[due today]`, `[due Wed]`, `[due Jan 20]`) and the
 dashboard after the title, both in red, with the title, once it is overdue.
 It does not change the order of the tasks, set the busy light or add a
-calendar event. At Trello, a card's due date has a time too: one set here
-is 23:59, unless the card has a time already, which is kept and shown
-(`[due Wed 17:00]`). A card given a new due date is no longer marked
-complete, and one marked complete shows its due date only in its details.
+calendar event.
 
-A list can be temporary, for example one of tasks to do today: type `T` in
-its `T` column where tasklists (`settings` option `7`) or Trello lists are
-chosen. At midnight in the user's time zone, the server moves each task
-moved to it back to the bottom of the list it came from. Until then the task
-screen tags it `[back to Errands]`, and its `PF1` screen says where it goes,
-`PF6` there having it stay. Moved on to another temporary list, it still
-goes back to the first list. It stays if it is completed or moved to any
-other list first, at Trello as well, or if the Trello list it came from has
-been closed. A task added to a temporary list, or already on it when it was
-made temporary, stays there. Tasks waiting to go back still do if the list
-stops being temporary. If the server is not running at midnight, they go
-back when it next starts; if Trello cannot be reached, it tries again every
-fifteen minutes. This works across Trello and the tasklists too: a card
-moved to a temporary tasklist goes back to its Trello list, and a task moved
-from a tasklist to a temporary Trello list goes back to that tasklist, or
-stays if the tasklist has been removed or renamed. A tasklist cannot be
-removed while a task is to go back to it from another tasklist.
+A tasklist can be temporary, for example one of tasks to do today: type `T`
+in its `T` column where tasklists are set up (`settings` option `6`). At
+midnight in the user's time zone, the server moves each task moved to it
+back to the bottom of the list it came from. Until then the task screen tags
+it `[back to Errands]`, and its `PF1` screen says where it goes, `PF6` there
+having it stay. Moved on to another temporary list, it still goes back to
+the first list. It stays if it is moved to any other list first. A task
+added to a temporary list, or already on it when it was made temporary,
+stays there. Tasks waiting to go back still do if the list stops being
+temporary. If the server is not running at midnight, they go back when it
+next starts; if they cannot be moved, it tries again every fifteen minutes.
+A tasklist cannot be removed while a task is to go back to it from another.
 
-Cards moved to a temporary list at Trello, by anyone, go back too. To find
-them, the server reads which list every open card on your open boards is on,
-every five minutes and just after midnight, while you have a temporary
-Trello list. The tag shows once that has found the card and the task screen
-has read its tasks again, which can be fifteen minutes. A card goes back to
-the list it was last seen on. One added at Trello and moved to a temporary
-list within those minutes was never seen elsewhere, so it stays.
-
-`PF10` and `PF11` move one task within its own tasklist or Trello list, past
+`PF10` and `PF11` move one task within its own tasklist, past
 the task before or after it there: on the task screen, which lists several
 lists' tasks in turn, tasks of other lists in between are passed over. The
 cursor follows the task. It cannot go above the first of its list or below
 the last; to move it to another list, use `PF5`.
 
 `PF4` adds a task: type its title, a due date if it has one, and the number
-of the tasklist or Trello list to put it on, from those whose tasks the task
-screen shows (with only one, it is picked already), then press `Enter`.
-Tasklists are set up on the `settings` screen, option `7`. To add to any
+of the tasklist to put it on, from those whose tasks the task screen shows
+(with only one, it is picked already), then press `Enter`. It goes at the
+bottom of that list, and the task screen comes back saying it was added;
+marks typed before `PF4` are kept. If it cannot be added, the screen says
+why. `PF3` goes back without adding.
+Tasklists are set up on the `settings` screen, option `6`. To add to any
 other list, show it with `PF9` and press `PF4` there.
-
-`PF1` on a task on a tasklist changes its title and due date, and shows its
-notes, which `PF4` edits. Completing it deletes it.
-
-`PF5` moves tasks to any tasklist or Trello list, from either, and tasks of
-both kinds can be marked together. A task takes its title, due date and
-notes with it. A card moved to a tasklist is archived at Trello, not marked
-complete, and the task remembers it: moved to Trello again, it is that card
-again, with its checklists, comments and labels, and the title, due date and
-notes the task has now. Its checklists, comments and labels cannot be seen
-while it is on the tasklist. A due date's time of day is not kept there
-either, but the card has it still, if the day is not changed. A task made on
-a tasklist becomes a new card. If a move across fails part way, the task can
-be on both, never on neither, and the screen says so.
-
-`PF9` shows a tasklist as it does a Trello list, and `PF4` there adds to it.
 
 The server adds `.tasks` to the users file's path for the directory,
 by default `~/adhd-dash-users.json.tasks/`. Each user's file is named
@@ -715,59 +645,45 @@ after their numeric user ID, for example `3.json`. Backups include them
 them, are deleted with them; any of a user no longer there are deleted when
 the server starts.
 
-When you pick a Trello list, a card is added at the bottom of that list, and
-the task screen comes back saying it was added; marks typed
-before `PF4` are kept. If the card cannot be added, the screen says why.
-`PF3` goes back without adding.
-
-`PF5` lists the tasklists and every open list on every Trello board you can
-see, not only those your tasks come from (those show their tag), a page at a
-time (`PF7` / `PF8`). Lists with a tag come first, then the rest, each
-sorted by the name shown, board first. Type any character beside one and
+`PF5` lists all the user's tasklists, not only those whose tasks the task
+screen shows, a page at a time (`PF7` / `PF8`). Lists with a tag come first,
+then the rest, each sorted by name. Type any character beside one and
 press `Enter`; a confirmation lists the tasks and the list, and `PF4` moves
-them to the bottom of it, which may be on another board, then goes back to
-the task screen saying how many moved. A task moved to one of your lists
-stays on the task screen, with that list's tag; moved anywhere else, it
-leaves. `PF3` on the confirmation picks another list; on the lists, it goes
-back with nothing moved. Moving stops at the first task that fails; it stays
-marked, to try again.
+them to the bottom of it, then goes back to the task screen saying how many
+moved. A task takes its title, due date and notes with it. Moved to a list
+that is shown, it stays on the task screen, with that list's tag; moved
+anywhere else, it leaves. `PF3` on the confirmation picks another list; on
+the lists, it goes back with nothing moved. Moving stops at the first task
+that fails; it stays marked, to try again.
 
-`PF9` lists the tasklists and every open list on every Trello board you can
-see, in the same order as `PF5` (those your tasks come from show their tag),
-a page at a time. Type any character beside one and press `Enter` to show
-its open cards on a task screen of their own (TRELLO LIST, or TASKLIST); the
-heading says whether they are on your task list. It works as the task screen
-does: mark, move, complete, rename (from `PF1`), reorder and add (`PF4` adds
-to the bottom of that list), with the same keys. Its cards are read again
-after every change, and once a minute. `PF3` goes back to the lists, and
-`PF3` there to the task screen as it was left, with any marks kept; `PF9`
-also goes back to the lists. If Trello cannot be read, the tasklists are
-still listed, with why in red above them.
+`PF9` lists the tasklists in the same order as `PF5`, a page at a time. Type
+any character beside one and press `Enter` to show its tasks on a task
+screen of their own (TASKLIST); the heading says whether they are on your
+task list. It works as the task screen does: mark, move, complete, rename
+(from `PF1`), reorder and add (`PF4` adds to the bottom of that list), with
+the same keys. `PF3` goes back to the lists, and `PF3` there to the task
+screen as it was left, with any marks kept; `PF9` also goes back to the
+lists.
 
 The task screen never redraws on a timer, since that would wipe marks typed
 but not yet sent.
 
-Completing a task marks its Trello card's due date complete and archives the
-card in Trello. If Trello fails, the task is left open. Tasks are marked by
-card, so tasks added or completed elsewhere since the screen was shown do not
-matter. Completing stops at the first task that fails; it stays marked, to
-try again.
+Completing a task on a tasklist deletes it, notes and all. Completing stops
+at the first task that fails; it stays marked, to try again.
 
 ### Recurring tasks
 
-A recurring task is kept in `-db`, not Trello, and comes due at a time of
+A recurring task is kept in `-db`, not on a tasklist, and comes due at a time of
 day, in the user's time zone, on the days its schedule says. It shows on the
 dashboard's task list from then until it is completed on the task screen,
 which marks it done at that moment and gives it the next day it comes due.
-A user without Trello linked has the task screen for their tasklists and
-recurring tasks alone.
 
-The task screen lists all of a user's recurring tasks after their Trello
-tasks, in the order they come due, each tagged
+The task screen lists all of a user's recurring tasks after those on
+their tasklists, in the order they come due, each tagged
 `[recurring]` and with when it came due (`[due 09:00]`) or, if not yet due,
 when it next does (`[next Tue 09:00]`), colored as on the dashboard: red
 (tags too) once due over an hour, green while due or due within the hour,
-blue while due later. Those not yet due are not counted as open. They are marked and completed (`PF6`) as Trello tasks are, and
+blue while due later. Those not yet due are not counted as open. They are marked and completed (`PF6`) as other tasks are, and
 renamed on their own screen (`PF1`). They cannot be moved (`PF5`) or reordered
 (`PF10` / `PF11`). Completing one not yet due marks that coming one done.
 Each task is marked by the day it is due as shown, so completing it again from
@@ -1045,16 +961,7 @@ Its tables:
   and `hide_until_due` (1 to keep it off the dashboard until due; added,
   as 0, to a table made before).
   A user's recurring tasks are removed with them, and at startup any of a
-  user no longer there;
-- `returns`: `owner` (the user's ID) and `card` (its Trello ID), a card to
-  go back at midnight, `at_list` (the ID of the list it was put on),
-  `board_id`, `board`, `list_id` and `list` (where it goes back to), and
-  `day` (`yyyy-mm-dd`, going back as it starts). They are removed with their
-  user as recurring tasks are. For a task on a tasklist, this is kept with
-  the task;
-- `card_homes`: `owner`, `card`, `board_id`, `board`, `list_id` and `list`,
-  the list each open card was last seen on (a temporary one only if the
-  card stays there), for users with a temporary Trello list. They are removed with their user too.
+  user no longer there.
 
 Checklists kept as JSON, as they were before, in `-checklist-json` are
 imported once at startup, IDs and all, and the file is renamed with
@@ -1293,7 +1200,7 @@ shown as `indoors`.
 
 The air quality measured now comes from [AirNow](https://www.airnow.gov/),
 the EPA's network of air quality monitors, at `www.airnowapi.org`, once
-an admin sets its API key on admin menu option `11`. A key is free, from
+an admin sets its API key on admin menu option `10`. A key is free, from
 <https://docs.airnowapi.org/>; it is kept in `-users-file`, as
 `"airnow_key"`, shown on that screen, and never logged. Saving one asks
 AirNow for Denver's air quality with it: a key AirNow refuses is not
@@ -1328,8 +1235,6 @@ serves them itself, over plain HTTP on `-http-port` (3280), on `-host`:
   administrators, the Google calendar, and the service provided as it is;
 - `/google`: where a user signs in, with their terminal user name and
   password, and connects their Google calendar (see [Agenda](#agenda));
-- `/trello`: the same, for linking their Trello account (see
-  [Tasks](#tasks));
 - `/api/KEY/tasks`: a user's tasks, for another program (see [API](#api)).
 
 They are meant to be reached at an HTTPS address: served over it by the
@@ -1381,7 +1286,7 @@ point: have whoever handles your organization's legal matters read them.
 ### API
 
 A user can let another program, such as ChatGPT, read their current tasks.
-Option `8` on the `settings` screen makes an API key with `PF5` and shows
+Option `7` on the `settings` screen makes an API key with `PF5` and shows
 the address to give the program, which has the key in it:
 
 ```
@@ -1396,7 +1301,7 @@ web site's address to be set (see [Web site](#web-site)), and the program
 must be able to reach it: ChatGPT reads it from the internet.
 
 The reply, to a `GET`, is JSON: the tasks the dashboard lists, in its order,
-without the starred checklists. Those are the ones on the Trello lists and
+without the starred checklists. Those are the ones on the
 tasklists shown, then the recurring tasks due or due later today.
 
 ```
@@ -1406,12 +1311,12 @@ tasklists shown, then the recurring tasks due or due later today.
   "tasks": [
     {
       "title": "Call the bank",
-      "source": "trello",
-      "list": "Work / Today",
+      "source": "tasklist",
+      "list": "Today",
       "tag": "work",
       "due": "2026-12-28",
       "overdue": true,
-      "moves_back_at_midnight_to": "Home / Errands"
+      "moves_back_at_midnight_to": "Errands"
     }
   ]
 }
@@ -1419,28 +1324,25 @@ tasklists shown, then the recurring tasks due or due later today.
 
 With `?all=1` after the address, it is every task: also those on tasklists
 not shown, after the ones that are, and every recurring task, however far
-off or hidden until it is due. Trello cards are still only those on the
-lists chosen, the server keeping no others.
+off or hidden until it is due.
 
-`source` is `trello`, `tasklist` or `recurring`. `due` is a date, or a date
+`source` is `tasklist` or `recurring`. `due` is a date, or a date
 and time if the task has a time; what a task does not have is left out. A
 recurring task's is when it next comes due, or if it is due now and not
-done, when it did. Times are in the user's time zone. Trello tasks can be
-fifteen minutes old, as on the task screen; if they are older, the reply
-waits for them to be read, up to 20 seconds. If some could not be read,
+done, when it did. Times are in the user's time zone. If some could not be read,
 `warning` says that the list may be incomplete, and the server's log says
 why.
 
 The address is as good as a password for reading the tasks: anyone who has
 it can read them. A program given it may keep it, and a web server in front
 of this one may write it in its access log. It cannot change anything, or
-read the calendar, checklists or a card's notes. A wrong key gets a `404`,
+read the calendar, checklists or a task's notes. A wrong key gets a `404`,
 as any address that is not there does. A restricted or new user's key does
 not work.
 
 ### TLS
 
-With a TLS domain, set on admin menu option `9`, the server keeps its own
+With a TLS domain, set on admin menu option `8`, the server keeps its own
 certificates, from Let's Encrypt, and needs no web server in front. The
 domain is kept in `-tls-domain-file`, a plain text file holding the names,
 one per line (or separated by commas or spaces); with no file, or none in
@@ -1520,7 +1422,7 @@ released as programs only, under moshix's own license, MSL-1.0, which
 among other things does not allow its use in some countries: read it
 before enabling it.
 
-Enabled on admin menu option `10` (kept in `-web3270-file`), it runs while
+Enabled on admin menu option `9` (kept in `-web3270-file`), it runs while
 there is a TLS domain and the program is installed, and is restarted when
 the domain changes, and when it exits (after 5 seconds, doubling up to 5
 minutes while it keeps failing). It is started:
@@ -1548,73 +1450,15 @@ together are held to `-max-connections-per-ip`. web3270's own output goes to the
 
 ### Tasks
 
-Each user links their own Trello account, and chooses which of its lists'
-cards are their tasks, with a short tag for each list, shown in brackets
-before its tasks. The token and choices are kept in their entry in
-`-users-file`. A user with none linked, or no list chosen, has no tasks:
-the dashboard lists only their recurring tasks and starred checklists, and
-the task screen (`tasks`, `PF10`) lists only their recurring tasks. (`~/.task.yaml` is no longer read.)
+A user's tasks are those on their tasklists, the lists of one-time tasks the
+server keeps for them, and their recurring tasks (see
+[Recurring tasks](#recurring-tasks)). Tasklists are added, renamed, tagged
+and chosen to be shown on the `settings` screen, option `6`, and their tasks
+are added, changed, moved and completed on the task screen (`tasks`, `PF10`;
+see [Keys](#keys)).
 
-**Once, an admin sets the Trello API key** every user links through: admin
-menu option `7`. The screen lists the steps: signed in to Trello, go to
-`trello.com/power-ups/admin`, make a Power-Up (named `exec-3270`) in a
-workspace, generate its API key, and add the web site's address (shown on
-the screen) under *Allowed origins*. Type the key and press `Enter`; its
-secret is not needed. Replacing or removing a key that users are linked
-through asks first, as each will have to link again.
-
-**Each user then links on the web site** (see [Web site](#web-site)).
-Option `3` on the `settings` screen shows the steps:
-
-1. In a browser, go to the site's `trello` page, e.g.
-   `https://adhd.example.com/trello`.
-2. Sign in there with the same user name and password as on the terminal
-   (one sign-in serves both this page and the Google one).
-3. Choose *Link*, and at Trello allow access to your boards (read and
-   write, not expiring). Trello sends the browser back to the site with the
-   token in the address's `#fragment`, which only the browser sees; a short
-   script on that page posts it to the server, which checks it with Trello,
-   stores it in your entry, and says *Linked*. Without scripts, the page has
-   a field to paste the token into. The address Trello sends the browser
-   back to carries a random value made when you chose *Link*, which only
-   your sign-in knows; the page takes no token without it, so another site
-   cannot send your browser there with a token for its own Trello account.
-   A link is good for 10 minutes and one try.
-4. Back on the terminal, press `Enter`, to go on to choosing lists.
-
-The screen then lists every open list of every open board, as
-`Board / List`:
-
-- type `X` in the left column to show a list's cards as your tasks, blank
-  it to stop;
-- type a tag, up to 10 characters (no spaces, commas or brackets), for its
-  tasks to be shown with, as `[tag] title`; a list with none shows its
-  tasks untagged;
-- type `T` in the `T` column to make a list temporary: cards moved to it go
-  back at midnight (it needs its `X` too);
-- a list chosen that Trello no longer has is shown in red, `(gone from
-  Trello)`, to unchoose.
-
-`Enter` saves the choices. `PF3` goes back, asking first if they are not
-saved. `PF7` / `PF8` page, `PF5` reads the lists again, `PF9` shows the
-steps for linking again (keeping the choices), and `PF6` unlinks, after a
-confirmation: the token and choices are removed, and Trello is asked to
-withdraw the token. Deleting a user does the same.
-
-Lists are kept by Trello's IDs, so a board or list renamed keeps working
-(its old name is shown until it is chosen again). Tasks are listed in the
-order of the lists on the screen, then the cards' order on each list,
-each with its list's tag; they are not numbered. A new task
-(`PF4` on the task screen) is added at the bottom of one of the lists
-chosen.
-
-Each user's tasks are kept in memory for 15 minutes, shared by their
-sessions. When they are older than that, the next redraw starts fetching
-them again in the background (one request per list) and goes on showing
-the old ones until the new arrive. Adding or completing a task changes them
-at once and starts a fetch in the background. If a fetch fails, the old
-tasks are kept, the task heading says they are stale and why, and the fetch
-is tried again after a minute.
+Tasks are listed in the order of the lists, then the tasks' order on each
+list, each with its list's tag, if it has one, in brackets before it.
 
 ### Limits
 
@@ -1648,7 +1492,7 @@ count as a wrong try.
 ### Screen text
 
 Much of what the screens show was written by someone else: calendar
-invitations, Trello cards, chat messages, checklists, user names. Before a
+invitations, tasks, chat messages, checklists, user names. Before a
 screen is sent, every character that the terminal's code page would encode
 to anything but a byte it shows (3270 orders such as start-field or
 set-buffer-address, other controls, and FF, the telnet IAC byte) is replaced
@@ -1671,10 +1515,10 @@ whoever reads it. User names may not hold control characters at all.
 - `internal/google`: connecting a Google calendar: the OAuth flow and the
   calendar list.
 - `internal/web`: the web pages: home, privacy policy and terms.
-- `internal/tasks`: the tasks from Trello, cached, and the task program's
-  configuration.
-- `internal/faketrello` and `cmd/fake-trello`: a stand-in for the Trello
-  API, with made-up cards, for trying the task screens out.
+- `internal/tasklist`: each user's tasklists and the tasks on them, a file
+  for each user.
+- `internal/recurring`: the recurring tasks, and when each comes due.
+- `internal/tasks`: a task as the screens show it, whichever it is.
 - `internal/checklist`: the checklist file.
 - `internal/tcpconn`: the keepalives and retransmission limit that drop a
   connection whose client has gone away without closing it.

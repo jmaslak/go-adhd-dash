@@ -14,10 +14,8 @@ import (
 	"github.com/jmaslak/go-adhd-dash/internal/tasks"
 )
 
-// A Trello card or a task on a tasklist can have a due date, typed as
-// yyyy-mm-dd. It is due by the end of that day in the user's time zone, at
-// endOfDay: a card has a time as well as a date at Trello, and one given a
-// time there keeps it, and is shown with it.
+// A task on a tasklist can have a due date, typed as yyyy-mm-dd. It is due by
+// the end of that day, at endOfDay, in the user's time zone.
 const (
 	endOfDay = 23*60 + 59 // minutes after midnight
 	dueLabel = "Due   ===>"
@@ -25,9 +23,8 @@ const (
 	dueHint  = "yyyy-mm-dd, or blank for no due date"
 )
 
-// parseDue reads the due date typed, in loc, at the time of day old has, or
-// with old zero, the end of the day. Blank is none, the zero time.
-func parseDue(typed string, old time.Time, loc *time.Location) (time.Time, error) {
+// parseDue reads the due date typed, in loc. Blank is none, the zero time.
+func parseDue(typed string, loc *time.Location) (time.Time, error) {
 	typed = strings.TrimSpace(typed)
 	if typed == "" {
 		return time.Time{}, nil
@@ -36,28 +33,20 @@ func parseDue(typed string, old time.Time, loc *time.Location) (time.Time, error
 	if err != nil {
 		return time.Time{}, err
 	}
-	at := endOfDay
-	if !old.IsZero() {
-		old = old.In(loc)
-		at = old.Hour()*60 + old.Minute()
-	}
-	return day.At(at, loc), nil
+	return day.At(endOfDay, loc), nil
 }
 
-// dueField is due as the due date's field shows it, in loc; "" for none.
-func dueField(due time.Time, loc *time.Location) string {
+// dueField is due's day, where due is, as the due date's field shows it; ""
+// for none.
+func dueField(due time.Time) string {
 	if due.IsZero() {
 		return ""
 	}
-	return due.In(loc).Format(time.DateOnly)
+	return due.Format(time.DateOnly)
 }
 
-// dueAllDay reports whether due, where it is, has no time of its own.
-func dueAllDay(due time.Time) bool { return due.Hour()*60+due.Minute() == endOfDay }
-
 // taskDueText is when a task due at due is, or was, due, as seen at now:
-// "due today", "due Tue", "due Jan 2", with the time if it has one of its
-// own, and the year if it is not now's.
+// "due today", "due Tue", "due Jan 2", with the year if it is not now's.
 func taskDueText(due, now time.Time) string {
 	due = due.In(now.Location())
 	days := recurring.DateOf(due).DaysSince(recurring.DateOf(now))
@@ -73,9 +62,6 @@ func taskDueText(due, now time.Time) string {
 	if days == 0 {
 		text = "today"
 	}
-	if !dueAllDay(due) {
-		text += due.Format(" 15:04")
-	}
 	return "due " + text
 }
 
@@ -83,8 +69,7 @@ func taskDueText(due, now time.Time) string {
 func overdue(t tasks.Task, now time.Time) bool { return !t.Due.IsZero() && now.After(t.Due) }
 
 // withDueTags is ts, each with a due date given a tag saying when, as seen
-// at now, as a recurring task has on the task screen. ts, and its tags,
-// which sessions may share, are left alone.
+// at now, as a recurring task has on the task screen. ts is left alone.
 func withDueTags(ts []tasks.Task, now time.Time) []tasks.Task {
 	out := slices.Clone(ts)
 	for i, t := range out {

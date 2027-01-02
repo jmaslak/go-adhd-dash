@@ -382,39 +382,35 @@ func TestConnectGoogle(t *testing.T) {
 	}
 }
 
-func TestTrello(t *testing.T) {
-	s := NewStore(filepath.Join(t.TempDir(), "users.json"))
+// TestOldTrelloFields checks that a file written when accounts could be linked
+// to Trello is still read, and that what it has of that, tokens among it, is
+// gone once the file is written again.
+func TestOldTrelloFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.json")
+	s := NewStore(path)
 	if _, _, err := s.Load(); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetTrelloClient(&TrelloClient{APIKey: "k1"}); err != nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ConnectTrello(1, "k1", "t1", "joelle"); err != nil {
+	old := strings.Replace(string(data), `"name": "admin",`, `"name": "admin", "trello": {"api_key": "k1", "token": "t1", "lists": []},`, 1)
+	old = strings.Replace(old, "{", `{"trello_client": {"api_key": "k1"},`, 1)
+	if strings.Count(old, "k1") != 2 {
+		t.Fatalf("the old file is not as meant:\n%s", old)
+	}
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Update(func(list *[]User, _ func() int) error {
-		(*list)[0].Trello.Lists = []TrelloList{{BoardID: "b", Board: "Work", ListID: "l", List: "Today", Tag: "work"}}
-		return nil
-	}); err != nil {
+	if list, _, err := s.Load(); err != nil || len(list) != 1 || list[0].Name != "admin" {
+		t.Fatalf("read %+v, %v", list, err)
+	}
+	if err := s.Update(func(*[]User, func() int) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	// Linking again keeps the lists; the key survives other changes.
-	if err := s.ConnectTrello(1, "k1", "t2", "joelle"); err != nil {
-		t.Fatal(err)
-	}
-	list, client, err := s.TrelloClient()
-	if err != nil || client == nil || client.APIKey != "k1" {
-		t.Fatalf("client %+v, %v", client, err)
-	}
-	if l := list[0].Trello; l.Token != "t2" || len(l.Lists) != 1 || l.Lists[0].Tag != "work" || !list[0].TrelloLinked(client) {
-		t.Errorf("link %+v", l)
-	}
-	if list[0].TrelloLinked(&TrelloClient{APIKey: "other"}) || list[0].TrelloLinked(nil) {
-		t.Errorf("linked through another key, or none")
-	}
-	if err := s.ConnectTrello(99, "k1", "t", "x"); !errors.Is(err, ErrNoUser) {
-		t.Errorf("no such user: %v", err)
+	if data, err := os.ReadFile(path); err != nil || strings.Contains(string(data), "trello") || strings.Contains(string(data), "t1") {
+		t.Errorf("still kept: %v\n%s", err, data)
 	}
 }
 

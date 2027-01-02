@@ -4,7 +4,6 @@
 package web
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,7 +20,7 @@ func TestAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	asked := 0
-	s := &Server{Users: store, Tasks: func(_ context.Context, u users.User, all bool) any {
+	s := &Server{Users: store, Tasks: func(u users.User, all bool) any {
 		asked++
 		return map[string]any{"user": u.Name, "all": all}
 	}}
